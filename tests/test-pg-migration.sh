@@ -185,7 +185,7 @@ EXPORT_DIR="${WORK_DIR}/exports"
   --out-dir "$EXPORT_DIR" \
   --age-recipient "$AGE_PUB"
 
-ARCHIVE_FILE="$(find "$EXPORT_DIR" -maxdepth 1 -name 'pg-backup-*.tar.gz.age' | head -n 1)"
+ARCHIVE_FILE="$(find "$EXPORT_DIR" -maxdepth 1 -name 'pg-backup-*.tar*.age' | head -n 1)"
 MANIFEST_FILE="$(find "$EXPORT_DIR" -maxdepth 1 -name 'pg-backup-*.manifest.json' | head -n 1)"
 [[ -f "$ARCHIVE_FILE" && -f "$MANIFEST_FILE" ]] || die "Export did not produce archive + manifest"
 

@@ -115,13 +115,11 @@ ACTUAL_ARCHIVE_SHA="$(sha256sum "$ARCHIVE_LOCAL" | awk '{print $1}')"
   "Encrypted archive checksum mismatch! expected=${EXPECTED_ARCHIVE_SHA} actual=${ACTUAL_ARCHIVE_SHA}"
 log "Verified encrypted archive checksum (${ACTUAL_ARCHIVE_SHA})."
 
-log "Decrypting archive with age..."
-TAR_LOCAL="${WORK_DIR}/bundle.tar.gz"
-run_age -d -i "$AGE_IDENTITY" -o "$TAR_LOCAL" "$ARCHIVE_LOCAL"
-
+log "Decrypting and extracting archive with age..."
 BUNDLE_DIR="${WORK_DIR}/bundle"
 mkdir -p "$BUNDLE_DIR"
-tar -C "$BUNDLE_DIR" -xzf "$TAR_LOCAL"
+run_age -d -i "$AGE_IDENTITY" "$ARCHIVE_LOCAL" | tar -C "$BUNDLE_DIR" -xf -
+rm -f "$ARCHIVE_LOCAL"
 
 INNER_MANIFEST="${BUNDLE_DIR}/manifest.json"
 [[ -f "$INNER_MANIFEST" ]] || die "Decrypted archive missing manifest.json"

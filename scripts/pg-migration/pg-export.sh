@@ -155,7 +155,7 @@ for db in "${DB_LIST[@]}"; do
   DB_URL="$(pg_url_with_db "$SOURCE_URL" "$db")"
   DUMP_REL="dumps/${db}.dump"
   DUMP_PATH="${BUNDLE_DIR}/${DUMP_REL}"
-  run_pg_tool pg_dump "$DB_URL" --format=custom --create --compress=6 >"$DUMP_PATH"
+  run_pg_tool pg_dump "$DB_URL" --format=custom --create --compress=zstd:3 >"$DUMP_PATH"
 
   # Capture exact per-table row counts, sequence states, extensions, and grants for verification
   DB_CHECKS="$(psql_json "$DB_URL" "
@@ -275,22 +275,19 @@ jq -n \
     databases: $dumps
   }' >"${BUNDLE_DIR}/manifest.json"
 
-ARCHIVE_NAME="pg-backup-${TS}.tar.gz.age"
+ARCHIVE_NAME="pg-backup-${TS}.tar.age"
 OUTER_MANIFEST_NAME="pg-backup-${TS}.manifest.json"
 ARCHIVE_PATH="${OUT_DIR}/${ARCHIVE_NAME}"
 OUTER_MANIFEST_PATH="${OUT_DIR}/${OUTER_MANIFEST_NAME}"
 
-log "Encrypting bundle to ${ARCHIVE_PATH} with age..."
-TAR_PATH="${WORK_DIR}/bundle.tar.gz"
-tar -C "$BUNDLE_DIR" -czf "$TAR_PATH" .
-
+log "Bundling and encrypting archive to ${ARCHIVE_PATH} with age (streaming uncompressed tar over zstd dumps)..."
 AGE_ARGS=(-e)
 if [[ -n "$AGE_RECIPIENT" ]]; then
   AGE_ARGS+=(-r "$AGE_RECIPIENT")
 else
   AGE_ARGS+=(-R "$AGE_RECIPIENTS_FILE")
 fi
-run_age "${AGE_ARGS[@]}" -o "$ARCHIVE_PATH" "$TAR_PATH"
+tar -C "$BUNDLE_DIR" -cf - . | run_age "${AGE_ARGS[@]}" -o "$ARCHIVE_PATH"
 
 ARCHIVE_SHA="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
 ARCHIVE_BYTES="$(stat -c%s "$ARCHIVE_PATH")"

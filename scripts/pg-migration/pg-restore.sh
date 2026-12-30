@@ -228,6 +228,7 @@ allowed_ts = set(json.loads(allowed_ts_raw))
 create_role_re = re.compile(rf"^CREATE ROLE (?:\"{re.escape(bootstrap_user)}\"|{re.escape(bootstrap_user)});\s*$")
 alter_role_re = re.compile(rf"^ALTER ROLE (?:\"{re.escape(bootstrap_user)}\"|{re.escape(bootstrap_user)}) WITH .*\bSUPERUSER\b.*;\s*$")
 tablespace_re = re.compile(r"^CREATE TABLESPACE\s+(\S+).*LOCATION\s+'([^']+)'", re.IGNORECASE)
+grant_by_re = re.compile(r"^(GRANT\s+.+?)\s+GRANTED BY\s+(\S+)(;\s*)$")
 
 filtered_notes = []
 with open(src, "r", encoding="utf-8") as fin, open(dst, "w", encoding="utf-8") as fout:
@@ -246,6 +247,12 @@ with open(src, "r", encoding="utf-8") as fin, open(dst, "w", encoding="utf-8") a
             redacted = re.sub(r"PASSWORD\s+'[^']*'", "PASSWORD '***REDACTED***'", line.strip(), flags=re.IGNORECASE)
             filtered_notes.append(f"line {lineno}: {redacted}")
             fout.write(f"-- [pg-restore.sh filtered bootstrap collision] {line}")
+            continue
+
+        gm = grant_by_re.match(line)
+        if gm and gm.group(2).strip('"') != bootstrap_user:
+            filtered_notes.append(f"line {lineno}: rewrote GRANTED BY {gm.group(2)} -> {bootstrap_user}")
+            fout.write(f"{gm.group(1)} GRANTED BY \"{bootstrap_user}\"{gm.group(3)}")
             continue
 
         fout.write(line)

@@ -269,19 +269,28 @@ while IFS=$'\t' read -r dbname dump_rel; do
   # Note: Do NOT pass --no-owner or --no-privileges. Ownership & grants must survive intact.
   if [[ "$RESTORE_JOBS" -gt 1 ]] && native_pg_bin_matches pg_restore; then
     # Parallel restore needs a seekable file; create the DB first then restore in parallel.
-    pg_restore --dbname="$ADMIN_URL" --create --section=pre-data --exit-on-error "${BUNDLE_DIR}/${dump_rel}" 2>"${WORK_DIR}/restore-${dbname}-pre.log"
+    if ! pg_restore --dbname="$ADMIN_URL" --create --section=pre-data --exit-on-error "${BUNDLE_DIR}/${dump_rel}" 2>"${WORK_DIR}/restore-${dbname}-pre.log"; then
+      tail -n 50 "${WORK_DIR}/restore-${dbname}-pre.log" >&2 || true
+      die "pg_restore pre-data failed for '${dbname}'"
+    fi
     DB_TARGET_URL="$(pg_url_with_db "$TARGET_URL" "$dbname")"
-    pg_restore --dbname="$DB_TARGET_URL" --section=data --section=post-data --jobs="$RESTORE_JOBS" --exit-on-error "${BUNDLE_DIR}/${dump_rel}" 2>"${WORK_DIR}/restore-${dbname}.log"
+    if ! pg_restore --dbname="$DB_TARGET_URL" --section=data --section=post-data --jobs="$RESTORE_JOBS" --exit-on-error "${BUNDLE_DIR}/${dump_rel}" 2>"${WORK_DIR}/restore-${dbname}.log"; then
+      tail -n 50 "${WORK_DIR}/restore-${dbname}.log" >&2 || true
+      die "pg_restore data/post-data failed for '${dbname}'"
+    fi
   else
     if [[ "$RESTORE_JOBS" -gt 1 ]]; then
       log "Note: --jobs ${RESTORE_JOBS} requested but native PG ${PG_REQUIRED_MAJOR} pg_restore is not installed; falling back to single-threaded streaming restore."
     fi
-    run_pg_tool_stdin pg_restore \
+    if ! run_pg_tool_stdin pg_restore \
       --dbname="$ADMIN_URL" \
       --create \
       --exit-on-error \
       --verbose \
-      <"${BUNDLE_DIR}/${dump_rel}" 2>"${WORK_DIR}/restore-${dbname}.log"
+      <"${BUNDLE_DIR}/${dump_rel}" 2>"${WORK_DIR}/restore-${dbname}.log"; then
+      tail -n 50 "${WORK_DIR}/restore-${dbname}.log" >&2 || true
+      die "pg_restore failed for '${dbname}'"
+    fi
   fi
   DB_END="$(date +%s)"
   log "Restored '${dbname}' cleanly in $((DB_END - DB_START))s."

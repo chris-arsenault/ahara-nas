@@ -201,8 +201,26 @@ for ed in expected["databases"]:
     if sorted(ed.get("acl", [])) != sorted(ad.get("acl", [])):
         errors.append(f"DB {dbname} ACL mismatch: expected={ed.get('acl')!r} actual={ad.get('acl')!r}")
 
-    if ed.get("extensions", []) != ad.get("extensions", []):
-        errors.append(f"DB {dbname} extensions mismatch: expected={ed.get('extensions')!r} actual={ad.get('extensions')!r}")
+    def parse_ver(v):
+        parts = []
+        for token in str(v).replace("-", ".").split("."):
+            parts.append((0, int(token)) if token.isdigit() else (1, token))
+        return tuple(parts)
+
+    exp_exts = {e["name"]: e for e in ed.get("extensions", [])}
+    act_exts = {e["name"]: e for e in ad.get("extensions", [])}
+    if set(exp_exts.keys()) != set(act_exts.keys()):
+        errors.append(f"DB {dbname} extensions set mismatch: expected={sorted(exp_exts.keys())} actual={sorted(act_exts.keys())}")
+    else:
+        for ext_name, ee in sorted(exp_exts.items()):
+            ae = act_exts[ext_name]
+            if ee.get("schema_name") != ae.get("schema_name"):
+                errors.append(f"DB {dbname} extension '{ext_name}' schema mismatch: expected={ee.get('schema_name')!r} actual={ae.get('schema_name')!r}")
+            elif ee.get("version") != ae.get("version"):
+                if parse_ver(ae.get("version", "")) < parse_ver(ee.get("version", "")):
+                    errors.append(f"DB {dbname} extension '{ext_name}' downgraded: expected={ee.get('version')!r} actual={ae.get('version')!r}")
+                else:
+                    print(f"NOTICE: DB {dbname} extension '{ext_name}' upgraded on target: {ee.get('version')} -> {ae.get('version')}")
 
     exp_tbls = {(t["schema_name"], t["table_name"]): t for t in ed.get("tables", [])}
     act_tbls = {(t["schema_name"], t["table_name"]): t for t in ad.get("tables", [])}

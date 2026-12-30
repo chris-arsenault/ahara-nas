@@ -1,0 +1,195 @@
+# Pull-based self-deployment for Lane 1 (ahara-nas host OS), matching
+# ahara-vpn / ahara-trust / ahara-collector. A timer polls the `release`
+# branch, overlays host-local /var/lib/ahara-nas/machine-values.json, builds,
+# activates via `switch-to-configuration test`, gates on `nas-health-check`,
+# and rolls back automatically on failure.
+#
+# Application workloads (Lane 2 `sulion` and Lane 3 apps) deploy independently
+# via Terraform against K3s and are never coupled to this unit.
+{
+  site,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  d = site.deployment;
+  n = site.network;
+  m = site.storage.mounts;
+
+  healthCheck = pkgs.writeShellApplication {
+    name = "nas-health-check";
+    runtimeInputs = with pkgs; [
+      bash
+      coreutils
+      curl
+      gnugrep
+      iproute2
+      iputils
+      kubectl
+      nftables
+      postgresql_18
+      util-linux
+    ];
+    text = ''
+      fail=0
+      failed=""
+
+      settle() {
+        local attempts="$1"
+        shift
+        local i=0
+        while [ "$i" -lt "$attempts" ]; do
+          if "$@" >/dev/null 2>&1; then
+            return 0
+          fi
+          sleep 1
+          i=$((i + 1))
+        done
+        return 1
+      }
+
+      check() {
+        local desc="$1"
+        shift
+        if "$@" >/dev/null 2>&1; then
+          echo "ok:   $desc"
+        else
+          echo "FAIL: $desc"
+          failed="''${failed}[$desc] "
+          fail=$((fail + 1))
+        fi
+      }
+
+      check "sshd active" systemctl is-active sshd
+      check "${n.interfaceName} has ${n.address}" bash -c "ip -4 addr show ${n.interfaceName} | grep -qF 'inet ${n.address}/'"
+      check "default route via ${n.interfaceName}" bash -c "ip route show default | grep -q 'dev ${n.interfaceName}'"
+      check "nftables firewall loaded" bash -c "nft list ruleset | grep -q 'nas:ssh-admin'"
+      check "gateway reachable" ping -c 1 -W 2 ${n.gatewayIp}
+
+      check "postgres dataset mounted" mountpoint -q ${m.postgres}
+      check "shares dataset mounted" mountpoint -q ${m.shares}
+      check "apps dataset mounted" mountpoint -q ${m.apps}
+
+      settle 15 pg_isready -h 127.0.0.1 -p ${toString site.postgres.port} || true
+      check "postgresql 18 ready" pg_isready -h 127.0.0.1 -p ${toString site.postgres.port}
+      check "samba-smbd active" systemctl is-active samba-smbd
+
+      if [ -r ${site.tls.certificate} ] && [ -r ${site.tls.certificateKey} ]; then
+        settle 10 curl -skf --connect-timeout 3 https://127.0.0.1/healthz || true
+        check "nginx TLS healthy" curl -skf --connect-timeout 3 https://127.0.0.1/healthz
+      fi
+
+      settle 30 env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz || true
+      check "k3s apiserver ready" env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz
+
+      if [ "$fail" -eq 0 ]; then
+        echo "health: all checks ok"
+        exit 0
+      fi
+      echo "health: $fail failing: $failed"
+      exit 1
+    '';
+  };
+
+  updateScript = pkgs.writeShellApplication {
+    name = "nas-update";
+    runtimeInputs = with pkgs; [
+      coreutils
+      gawk
+      git
+      gnugrep
+      nix
+    ];
+    text = ''
+      state_dir=/var/lib/nas-update
+      machine=/var/lib/ahara-nas/machine-values.json
+      mkdir -p "$state_dir"
+
+      [ -r "$machine" ] || {
+        echo "no $machine on this host; refusing to build placeholder machine facts"
+        exit 1
+      }
+
+      repo_url="${d.repoUrl}"
+      target=$(git ls-remote "$repo_url" "refs/heads/${d.branch}" | awk '{print $1}')
+      if [ -z "$target" ]; then
+        echo "no ${d.branch} ref published yet; nothing to do"
+        exit 0
+      fi
+      echo "$target" | grep -Eq '^[0-9a-f]{40}$' || {
+        echo "refusing non-SHA release ref: $target"
+        exit 1
+      }
+
+      machine_hash=$(sha256sum "$machine" | cut -c1-16)
+      desired="$target-$machine_hash"
+      current=$(cat "$state_dir/current" 2>/dev/null || echo none)
+      if [ "$desired" = "$current" ]; then
+        exit 0
+      fi
+
+      echo "building release $target with machine values $machine_hash (current: $current)"
+      workdir=$(mktemp -d /var/tmp/nas-update.XXXXXX)
+      trap 'rm -rf "$workdir"' EXIT
+      git clone --quiet --depth 1 "$repo_url" "$workdir/repo" 2>/dev/null || \
+        git clone --quiet "$repo_url" "$workdir/repo"
+      git -C "$workdir/repo" fetch --quiet --depth 1 origin "$target"
+      git -C "$workdir/repo" -c advice.detachedHead=false checkout --quiet "$target"
+      rm -rf "$workdir/repo/.git"
+      install -m 0644 "$machine" "$workdir/repo/hosts/nas/machine-values.json"
+
+      next=$(nix build --no-link --print-out-paths \
+        "path:$workdir/repo#nixosConfigurations.${site.host.name}.config.system.build.toplevel")
+      prev=$(readlink -f /run/current-system)
+
+      if [ "$next" = "$prev" ]; then
+        echo "$desired" >"$state_dir/current"
+        echo "system unchanged; recorded $desired"
+        exit 0
+      fi
+
+      echo "activating $next"
+      if ! "$next/bin/switch-to-configuration" test; then
+        echo "activation failed; rolling back to $prev"
+        "$prev/bin/switch-to-configuration" test
+        exit 1
+      fi
+
+      if ! "$next/sw/bin/nas-health-check"; then
+        echo "health check failed; rolling back to $prev"
+        "$prev/bin/switch-to-configuration" test
+        exit 1
+      fi
+
+      nix-env --profile /nix/var/nix/profiles/system --set "$next"
+      "$next/bin/switch-to-configuration" boot
+      echo "$desired" >"$state_dir/current"
+      echo "deployed $desired"
+    '';
+  };
+in
+{
+  environment.systemPackages = [ healthCheck ];
+
+  systemd.services.nas-update = {
+    description = "Fetch and activate the latest validated ahara-nas release";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    restartIfChanged = false;
+    unitConfig.X-StopOnRemoval = false;
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = lib.getExe updateScript;
+    };
+  };
+
+  systemd.timers.nas-update = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "3min";
+      OnUnitActiveSec = "${toString d.pollIntervalMinutes}min";
+      RandomizedDelaySec = "30s";
+    };
+  };
+}

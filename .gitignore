@@ -1,0 +1,11 @@
+.sulion-paste/
+result
+result-*
+*.age
+*.key
+*.pem
+pg-backups/
+discovery-output/
+.env
+.env.*
+!.env.example

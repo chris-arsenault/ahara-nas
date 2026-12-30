@@ -1,0 +1,8 @@
+{
+  "_comment": "Placeholders ONLY. Real hardware identity (interfaceMac, ZFS hostId, adminAuthorizedKeys) lives in /var/lib/ahara-nas/machine-values.json on the Supermicro and is overlaid at build time by bootstrap-nas and nas-update.",
+  "interfaceMac": "02:00:00:00:66:03",
+  "hostId": "6603abcd",
+  "adminAuthorizedKeys": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderKeyNotForProductionUse000000000000 placeholder@ahara-nas"
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "_comment": "Versioned site topology for ahara-nas, reconciled against live Supermicro discovery (2026-12-30). Hardware identity (interfaceMac, hostId, adminAuthorizedKeys) lives in machine-values.json on the host.",
+  "hostName": "nas",
+  "stateVersion": "26.05",
+  "network": {
+    "serversLanCidr": "192.168.66.0/24",
+    "address": "192.168.66.3",
+    "gatewayIp": "192.168.66.1",
+    "dnsServers": ["192.168.66.1"],
+    "trustApplianceIp": "192.168.67.2",
+    "devboxIp": "192.168.66.4",
+    "homeLanCidr": "192.168.65.0/24",
+    "secureWifiCidr": "192.168.50.0/24",
+    "iotLanCidr": "192.168.30.0/24",
+    "awsVpcCidr": "10.42.20.0/23",
+    "wireguardCidr": "10.200.0.0/24"
+  },
+  "storage": {
+    "poolName": "apps",
+    "mounts": {
+      "postgres": "/mnt/apps/postgres",
+      "shares": "/mnt/apps/shares",
+      "apps": "/mnt/apps/apps"
+    }
+  },
+  "postgres": {
+    "majorVersion": 18,
+    "port": 5432,
+    "dataDir": "/mnt/apps/postgres/18"
+  },
+  "samba": {
+    "workgroup": "WORKGROUP",
+    "shares": {
+      "public": {
+        "path": "/mnt/apps/shares/public",
+        "comment": "Shared household files and media",
+        "validUsers": ["share", "tsonu", "sulion", "media"],
+        "writeList": ["share", "tsonu", "sulion"],
+        "readOnly": true,
+        "owner": "share",
+        "group": "share"
+      },
+      "legato": {
+        "path": "/mnt/apps/shares/legato",
+        "comment": "Legato VST, sample libraries, and Kontakt content",
+        "validUsers": ["share", "tsonu", "legato"],
+        "writeList": ["share", "tsonu", "legato"],
+        "readOnly": false,
+        "owner": "legato",
+        "group": "legato"
+      }
+    }
+  },
+  "tls": {
+    "authorityUrl": "https://trust.local.ahara.io:8443",
+    "workloadId": "spiffe://ahara/appliance/nas",
+    "internalDomain": "local.ahara.io",
+    "proxyVhosts": {
+      "dashboard": {
+        "upstream": "http://127.0.0.1:30038",
+        "websocket": true,
+        "extraConfig": "proxy_set_header User-Agent \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36\";"
+      },
+      "sulion": {
+        "upstream": "http://127.0.0.1:30080",
+        "websocket": true,
+        "extraConfig": "proxy_read_timeout 3600s;\nproxy_send_timeout 3600s;\nproxy_buffering off;"
+      },
+      "wiim": {
+        "upstream": "http://127.0.0.1:7880",
+        "websocket": true
+      },
+      "events": {
+        "upstream": "http://127.0.0.1:8085",
+        "websocket": true
+      },
+      "influx": {
+        "upstream": "http://127.0.0.1:18086",
+        "websocket": true
+      },
+      "harbor": {
+        "upstream": "http://127.0.0.1:30091",
+        "websocket": true
+      },
+      "atlas": {
+        "upstream": "http://192.168.66.3:4123",
+        "websocket": true
+      },
+      "falkordb": {
+        "upstream": "http://127.0.0.1:23001",
+        "websocket": false
+      }
+    }
+  },
+  "k3s": {
+    "apiPort": 6443,
+    "clusterCidr": "10.244.0.0/16",
+    "serviceCidr": "10.245.0.0/16",
+    "clusterDns": "10.245.0.10",
+    "namespaces": [
+      "sulion",
+      "ahara-observability",
+      "airwave",
+      "legato",
+      "house-sensors",
+      "harbor",
+      "vellum-and-vector",
+      "antropy",
+      "nas-falkordb",
+      "nas-text-embeddings-inference"
+    ]
+  },
+  "observability": {
+    "lokiPushUrl": "http://127.0.0.1:3100/loki/api/v1/push",
+    "nodeExporterPort": 9100
+  },
+  "deployment": {
+    "repoUrl": "https://github.com/chris-arsenault/ahara-nas.git",
+    "branch": "release",
+    "pollIntervalMinutes": 2
+  }
+}

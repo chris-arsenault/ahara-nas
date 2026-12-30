@@ -1,0 +1,321 @@
+# Two-VM TCG integration test for ahara-nas.
+# Proves:
+#   1. MAC -> lan0 rename, IP addressing, and source-pinned nftables firewall
+#   2. Missing-dataset boot failure safety: postgresql, samba-smbd, and k3s
+#      refuse to start and NEVER initialize data on the boot disk while sshd
+#      stays available for recovery
+#   3. Native PostgreSQL 18 with pg_trgm and pgvector on the mounted dataset
+#   4. SMB3 Samba with authorized (chris rw) vs. restricted (media ro) accounts,
+#      POSIX ACL inheritance, DOS xattrs, and guest refusal
+#   5. Native Nginx serving *.local.ahara.io TLS using the distributed cert
+#   6. Single-node K3s with non-overlapping CIDRs, sulion namespace,
+#      PriorityClasses, and standard read-only RBAC kubeconfig exercised from
+#      peer (192.168.66.4 acting as sulion-enclave)
+#   7. nas-health-check passing directly and under shell-less systemd-run
+#
+# QEMU test NIC MACs are 52:54:00:12:<vlan>:<machine>; nodes are numbered
+# alphabetically: nas=01, peer=02 on vlan 1.
+{ pkgs }:
+let
+  sitelib = import ../lib/site-assertions.nix;
+  baseTopology = removeAttrs (builtins.fromJSON (
+    builtins.readFile ../hosts/nas/topology.json
+  )) [ "_comment" ];
+  baseMachine = removeAttrs (builtins.fromJSON (
+    builtins.readFile ../hosts/nas/machine-values.json
+  )) [ "_comment" ];
+
+  testMachine = baseMachine // {
+    interfaceMac = "52:54:00:12:01:01";
+    hostId = "66031234";
+  };
+  machineStore = pkgs.writeText "nas-machine-values.json" (builtins.toJSON testMachine);
+  testSite = sitelib.assertValid (
+    import ../hosts/nas/site.nix {
+      topology = baseTopology;
+      machineValues = testMachine;
+    }
+  );
+in
+pkgs.testers.runNixOSTest {
+  name = "nas-vm";
+  requiredFeatures.kvm = false;
+  globalTimeout = 1800;
+
+  node.specialArgs = {
+    site = testSite;
+    sitelib = sitelib;
+  };
+
+  nodes.nas =
+    { lib, ... }:
+    {
+      imports = [
+        ../hosts/nas/network.nix
+        ../hosts/nas/storage.nix
+        ../hosts/nas/hardening.nix
+        ../hosts/nas/tls.nix
+        ../hosts/nas/samba.nix
+        ../hosts/nas/postgres.nix
+        ../hosts/nas/k3s.nix
+        ../hosts/nas/observability.nix
+        ../hosts/nas/deployment.nix
+      ];
+
+      virtualisation.vlans = [ 1 ];
+      virtualisation.memorySize = 3072;
+      virtualisation.cores = 2;
+      virtualisation.diskSize = 4096;
+      virtualisation.emptyDiskImages = [ 2048 ];
+
+      networking.hostName = "nas-test";
+      networking.hostId = testSite.host.hostId;
+      system.stateVersion = "26.05";
+
+      environment.systemPackages = with pkgs; [
+        acl
+        attr
+        curl
+        e2fsprogs
+        kubectl
+        postgresql_18
+        samba4Full
+        util-linux
+      ];
+
+      systemd.tmpfiles.rules = [
+        "C /var/lib/ahara-nas/machine-values.json 0644 root root - ${machineStore}"
+      ];
+
+      # Stand-in for ahara-trust distributed wildcard certificate.
+      systemd.services.test-certificate = {
+        description = "Supply wildcard TLS certificate normally fetched from ahara-trust";
+        wantedBy = [ "multi-user.target" ];
+        before = [ "nginx.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        path = [
+          pkgs.coreutils
+          pkgs.openssl
+        ];
+        script = ''
+          mkdir -p "$(dirname ${testSite.tls.certificate})"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -subj "/CN=*.${testSite.tls.internalDomain}" \
+            -addext "subjectAltName=DNS:*.${testSite.tls.internalDomain},IP:${testSite.network.address}" \
+            -keyout ${testSite.tls.certificateKey} -out ${testSite.tls.certificate}
+          chown root:nginx ${testSite.tls.certificateKey}
+          chmod 640 ${testSite.tls.certificateKey}
+          chmod 644 ${testSite.tls.certificate}
+        '';
+      };
+
+      # Disable ZFS pool import & smartd in VM (simulated via /dev/vdb mount).
+      services.smartd.enable = lib.mkForce false;
+      services.zfs.autoScrub.enable = lib.mkForce false;
+      services.zfs.autoSnapshot.enable = lib.mkForce false;
+      services.zfs.trim.enable = lib.mkForce false;
+      systemd.network.wait-online.enable = lib.mkForce false;
+      boot.consoleLogLevel = lib.mkForce 3;
+      boot.kernelParams = [ "quiet" ];
+    };
+
+  nodes.peer =
+    { ... }:
+    {
+      virtualisation.vlans = [ 1 ];
+      virtualisation.memorySize = 1024;
+      networking.hostName = "peer";
+      system.stateVersion = "26.05";
+      networking.firewall.enable = false;
+      networking.useDHCP = false;
+      networking.interfaces.eth1.ipv4.addresses = [
+        # Gateway (192.168.66.1)
+        {
+          address = "192.168.66.1";
+          prefixLength = 24;
+        }
+        # Sulion enclave / devbox (192.168.66.4)
+        {
+          address = "192.168.66.4";
+          prefixLength = 24;
+        }
+        # Home LAN client (192.168.65.10) — on-link in VM test
+        {
+          address = "192.168.65.10";
+          prefixLength = 24;
+        }
+      ];
+      environment.systemPackages = with pkgs; [
+        curl
+        kubectl
+        samba4Full
+      ];
+    };
+
+  testScript = ''
+    start_all()
+    nas.wait_for_unit("multi-user.target")
+    peer.wait_for_unit("multi-user.target")
+
+    with subtest("1. interface renamed by MAC and firewall pinned"):
+        nas.wait_until_succeeds("ip link show lan0")
+        nas.wait_until_succeeds("ip -4 addr show lan0 | grep -qF 'inet 192.168.66.3/24'")
+        nas.succeed("ip route show default | grep -q 'via 192.168.66.1'")
+        nas.succeed(
+            "nft list ruleset | grep -F 'nas:ssh-admin' | "
+            "grep -qF 'ip saddr 192.168.67.2 tcp dport 22'"
+        )
+        nas.fail(
+            "nft list ruleset | grep -F 'nas:ssh-admin' | grep -qF '192.168.65.0/24'"
+        )
+        nas.succeed(
+            "nft list ruleset | grep -F 'nas:sulion-node' | "
+            "grep -qF 'ip saddr 192.168.66.4 tcp dport 30081'"
+        )
+        nas.succeed("nft list ruleset | grep -qF 'nas:smb'")
+        nas.succeed("nft list ruleset | grep -qF 'nas:postgres'")
+        nas.succeed("nft list ruleset | grep -qF 'nas:k3s-api'")
+
+    with subtest("2. missing dataset failure safety: no boot-disk init, SSH stays up"):
+        # None of /mnt/apps/{postgres,shares,apps} are mounted yet.
+        nas.fail("mountpoint -q /mnt/apps/postgres")
+        nas.fail("mountpoint -q /mnt/apps/shares")
+        nas.fail("mountpoint -q /mnt/apps/apps")
+        # Dependent services MUST NOT start.
+        nas.fail("systemctl is-active postgresql.service")
+        nas.fail("systemctl is-active samba-smbd.service")
+        nas.fail("systemctl is-active k3s.service")
+        # No database cluster may have been initialized onto the boot disk.
+        nas.fail("test -e /mnt/apps/postgres/18/PG_VERSION")
+        # Recovery SSH MUST remain active.
+        nas.succeed("systemctl is-active sshd.service")
+
+    with subtest("3. mount datasets and bring up PG 18, Samba, Nginx, and K3s"):
+        nas.succeed("""
+          mkfs.ext4 -F -L appsdata /dev/vdb
+          mkdir -p /mnt/apps-backing
+          mount -o acl /dev/vdb /mnt/apps-backing
+          mkdir -p /mnt/apps-backing/postgres /mnt/apps-backing/shares /mnt/apps-backing/apps
+          mount --bind /mnt/apps-backing/postgres /mnt/apps/postgres
+          mount --bind /mnt/apps-backing/shares /mnt/apps/shares
+          mount --bind /mnt/apps-backing/apps /mnt/apps/apps
+          mkdir -p /mnt/apps/shares/public/Music /mnt/apps/shares/legato
+          chown -R share:share /mnt/apps/shares/public
+          chmod 2775 /mnt/apps/shares/public
+          setfacl -m u:share:rwx,g:share:r-x,o::---,d:u:share:rwx,d:g:share:r-x,d:o::--- /mnt/apps/shares/public
+          chown -R legato:legato /mnt/apps/shares/legato
+          chmod 2770 /mnt/apps/shares/legato
+        """)
+        nas.succeed("systemctl start postgresql.service samba-smbd.service k3s.service")
+        nas.wait_for_unit("postgresql.service")
+        nas.wait_for_unit("samba-smbd.service")
+        nas.wait_for_unit("nginx.service")
+        nas.wait_for_unit("k3s.service")
+
+    with subtest("4. native PostgreSQL 18 with pg_trgm and pgvector"):
+        nas.wait_until_succeeds("pg_isready -h 127.0.0.1 -p 5432")
+        ver = nas.succeed(
+            "su - postgres -c \"psql -Atq -c 'SHOW server_version_num;'\""
+        ).strip()
+        assert int(ver) >= 180000, f"expected PG 18+, got {ver}"
+        nas.succeed(
+            "su - postgres -c \"psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE vmtest;'\""
+        )
+        nas.succeed(
+            "su - postgres -c 'psql -d vmtest -v ON_ERROR_STOP=1' <<'SQL'\n"
+            "CREATE EXTENSION pg_trgm;\n"
+            "CREATE EXTENSION vector;\n"
+            "CREATE TABLE v (e vector(3));\n"
+            "INSERT INTO v VALUES ('[1,2,3]');\n"
+            "SELECT e <-> '[1,2,3]'::vector FROM v;\n"
+            "SQL"
+        )
+
+    with subtest("5. SMB3 Samba authorized rw vs. restricted ro, ACLs, DOS xattrs"):
+        nas.succeed("(printf 'sharepass\\nsharepass\\n') | smbpasswd -s -a share")
+        nas.succeed("(printf 'mediapass\\nmediapass\\n') | smbpasswd -s -a media")
+        # Authorized user (share) from home LAN (192.168.65.10) can create, rename, read, delete.
+        peer.succeed("ip route replace 192.168.66.3/32 dev eth1 src 192.168.65.10")
+        peer.succeed("printf 'hello-nas\\n' > /tmp/sample.txt")
+        peer.succeed(
+            "smbclient //192.168.66.3/public -U share%sharepass -m SMB3 "
+            "-c 'put /tmp/sample.txt track.txt; rename track.txt track2.txt; get track2.txt /tmp/out.txt'"
+        )
+        peer.succeed("grep -qxF 'hello-nas' /tmp/out.txt")
+        nas.succeed("getfattr -n user.DOSATTRIB /mnt/apps/shares/public/track2.txt")
+        # Restricted user (media) can READ track2.txt, but CANNOT write or delete!
+        peer.succeed(
+            "smbclient //192.168.66.3/public -U media%mediapass -m SMB3 "
+            "-c 'get track2.txt /tmp/media-read.txt'"
+        )
+        peer.succeed("grep -qxF 'hello-nas' /tmp/media-read.txt")
+        peer.fail(
+            "smbclient //192.168.66.3/public -U media%mediapass -m SMB3 "
+            "-c 'put /tmp/sample.txt forbidden.txt'"
+        )
+        # smbclient's `del` can exit 0 on NT_STATUS errors; assert both SMB
+        # rejection and that the file still exists intact on disk.
+        out = peer.succeed(
+            "smbclient //192.168.66.3/public -U media%mediapass -m SMB3 "
+            "-c 'del track2.txt' 2>&1 || true"
+        )
+        assert "NT_STATUS_" in out, f"expected NT_STATUS rejection for media del, got: {out}"
+        nas.succeed("test -f /mnt/apps/shares/public/track2.txt")
+        # Guest access is refused.
+        peer.fail("smbclient //192.168.66.3/public -N -m SMB3 -c 'ls'")
+        # Clean up with authorized user.
+        peer.succeed(
+            "smbclient //192.168.66.3/public -U share%sharepass -m SMB3 -c 'del track2.txt'"
+        )
+
+    with subtest("6. native Nginx *.local.ahara.io wildcard TLS"):
+        peer.wait_until_succeeds(
+            "curl -skf https://192.168.66.3/healthz | grep -qxF 'ok'",
+            timeout=30,
+        )
+        nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-nas-tls/wildcard.crt")
+        nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-nas-tls/wildcard.key")
+        nas.fail("systemctl list-units --all | grep -q acme")
+
+    with subtest("7. K3s namespaces, PriorityClasses, and read-only agent RBAC from sulion-enclave"):
+        nas.wait_until_succeeds(
+            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz | grep -qxF ok",
+            timeout=180,
+        )
+        nas.wait_until_succeeds(
+            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get namespace sulion -o jsonpath='{.metadata.labels.ahara\\.io/lane}' | grep -qxF control-plane",
+            timeout=120,
+        )
+        nas.wait_until_succeeds(
+            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get priorityclass sulion-critical -o jsonpath='{.value}' | grep -qxF 1000000",
+            timeout=60,
+        )
+        nas.wait_until_succeeds(
+            "nas-render-agent-kubeconfig > /tmp/agent-kubeconfig",
+            timeout=120,
+        )
+        kc = nas.succeed("cat /tmp/agent-kubeconfig")
+        peer.succeed(f"cat <<'EOF' > /tmp/agent-kubeconfig\n{kc}\nEOF")
+        # Exercise from 192.168.66.4 (sulion-enclave source IP).
+        peer.succeed("ip route replace 192.168.66.3/32 dev eth1 src 192.168.66.4")
+        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig get namespaces | grep -q sulion")
+        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods --all-namespaces | grep -qxF yes")
+        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods/log -n sulion | grep -qxF yes")
+        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i list events --all-namespaces | grep -qxF yes")
+        # Must NOT have secret read, exec, or write access!
+        peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get secrets --all-namespaces")
+        peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i create pods/exec -n sulion")
+        peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i delete pods -n sulion")
+
+    with subtest("8. nas-health-check passes directly and under shell-less systemd-run"):
+        out = nas.succeed("nas-health-check")
+        assert "health: all checks ok" in out, out
+        out = nas.succeed(
+            "systemd-run --collect --wait --pipe /run/current-system/sw/bin/nas-health-check"
+        )
+        assert "health: all checks ok" in out, out
+  '';
+}

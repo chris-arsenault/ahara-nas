@@ -11,19 +11,21 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: start-sulion-ec2.sh --image-tag 40_CHAR_SHA [--db-host IP] [--region us-east-1]
+Usage: start-sulion-ec2.sh --image-tag 40_CHAR_SHA [--db-host IP] [--region us-east-1] [-- service ...]
 EOF
 }
 
 IMAGE_TAG=""
 DB_HOST=""
 REGION="us-east-1"
+declare -a SERVICES=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --image-tag) IMAGE_TAG="$2"; shift 2 ;;
     --db-host) DB_HOST="$2"; shift 2 ;;
     --region) REGION="$2"; shift 2 ;;
+    --) shift; SERVICES=("$@"); break ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -95,7 +97,7 @@ SULION_UPLOAD_BUCKET=$(ssm_get /ahara/sulion/upload-bucket)
 EOF
 chmod 0600 "$ENV_FILE"
 
-docker compose -f "${SCRIPT_DIR}/compose.yaml" --env-file "$ENV_FILE" pull
-docker compose -f "${SCRIPT_DIR}/compose.yaml" --env-file "$ENV_FILE" up -d --wait
+docker compose -f "${SCRIPT_DIR}/compose.yaml" --env-file "$ENV_FILE" pull "${SERVICES[@]}"
+docker compose -f "${SCRIPT_DIR}/compose.yaml" --env-file "$ENV_FILE" up -d --wait "${SERVICES[@]}"
 
 echo "Temporary Sulion Control Plane + TEI is UP on ${EC2_PRIVATE_IP} (:30080 UI, :30081 node/broker/retrieval) -> PG ${DB_TARGET_HOST}:5432."

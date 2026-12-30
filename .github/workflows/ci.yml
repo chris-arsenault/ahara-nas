@@ -6,11 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: write
-  id-token: write
-
 jobs:
   ci:
+    permissions:
+      id-token: write
+      contents: write
+      actions: read
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main
+    with:
+      release_branch: release
     secrets: inherit

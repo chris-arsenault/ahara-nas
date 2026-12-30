@@ -1,0 +1,148 @@
+# Temporary Phase 3 Sulion Control Plane + TEI stack for the migration EC2 host.
+# Runs on the temporary EC2 alongside local stock PostgreSQL 18 so Sulion UI,
+# Plan MCP, Brain/retrieval (including live TEI embeddings), and sulion-enclave
+# stay online throughout the Supermicro TrueNAS -> NixOS rebuild.
+#
+# Uses EC2's IAM instance profile for S3/SSM instead of ahara-trust Roles
+# Anywhere (since EC2 is inside AWS), overriding each container's entrypoint to
+# skip truenas-roles-anywhere-bootstrap and reading SSM-rendered .env instead.
+
+services:
+  tei:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    container_name: sulion-mig-tei
+    restart: unless-stopped
+    command:
+      - --model-id
+      - nomic-ai/nomic-embed-text-v1.5
+      - --revision
+      - e5cf08aadaa33385f5990def41f7a23405aec398
+    volumes:
+      - /opt/sulion-migration/tei-cache:/data
+    networks:
+      - sulion
+
+  backend:
+    image: ghcr.io/chris-arsenault/sulion/backend:${IMAGE_TAG}
+    container_name: sulion-backend
+    restart: unless-stopped
+    entrypoint:
+      - /usr/bin/dumb-init
+      - --
+      - /opt/sulion/entrypoint.sh
+    ports:
+      - "0.0.0.0:30081:8085"
+    environment:
+      AWS_REGION: "us-east-1"
+      AWS_DEFAULT_REGION: "us-east-1"
+      SULION_LISTEN: "0.0.0.0:8080"
+      SULION_DEPLOYMENT_ROLE: "control-plane"
+      SULION_NODE_TRANSPORT: "remote"
+      SULION_NODE_LAN_CIDR: "192.168.66.0/24"
+      SULION_NODE_LISTEN: "0.0.0.0:8085"
+      SULION_NODE_TLS_SAN: "${EC2_PRIVATE_IP}"
+      SULION_DOCKER_MODE: "none"
+      SULION_REPOS_ROOT: "/var/empty/sulion/repos"
+      SULION_WORKSPACES_ROOT: "/var/empty/sulion/workspaces"
+      SULION_CLAUDE_PROJECTS: "/var/empty/sulion/claude-projects"
+      SULION_CODEX_SESSIONS: "/var/empty/sulion/codex-sessions"
+      SULION_CORRELATE_SOCK: "/run/sulion/correlate.sock"
+      SULION_DB_URL: "${SULION_DB_URL}"
+      SULION_SECRET_BROKER_REGISTRATION_TOKEN: "${SULION_SECRET_BROKER_REGISTRATION_TOKEN}"
+      SULION_RETRIEVAL_TOKEN: "${SULION_RETRIEVAL_TOKEN}"
+      SULION_CODE_INTEL_TOKEN: "${SULION_CODE_INTEL_TOKEN}"
+      SULION_AUTH_ISSUER_URL: "${SULION_AUTH_ISSUER_URL}"
+      SULION_AUTH_CLIENT_ID: "${SULION_AUTH_CLIENT_ID}"
+      SULION_PLAN_MCP_URL: "https://sulion.services.ahara.io/mcp"
+      SULION_PLAN_MCP_AUTH_SERVER: "https://api.account.ahara.io"
+      SULION_PLAN_MCP_OWNER: "${SULION_PLAN_MCP_OWNER}"
+      SULION_SECRET_BROKER_URL: "http://sulion-broker:8081"
+      SULION_RETRIEVAL_URL: "http://sulion-retrieval:8083"
+      SULION_CODE_INTEL_URL: ""
+      SULION_RUNNER_URL: ""
+      SULION_DEV_PORT_RANGE: "26000-26010"
+      SULION_ARCHIVE_BUCKET: "${SULION_ARCHIVE_BUCKET}"
+      SULION_UPLOAD_BUCKET: "${SULION_UPLOAD_BUCKET}"
+      # Pause destructive 30-day archive/purge cycles during the temporary 4-day window.
+      SULION_ARCHIVE_PURGE_ENABLED: "0"
+      SULION_PG_DUMP: "/usr/pgsql-18/bin/pg_dump"
+      HOME: "/home/sulion"
+    networks:
+      - sulion
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+  broker:
+    image: ghcr.io/chris-arsenault/sulion/broker:${IMAGE_TAG}
+    container_name: sulion-broker
+    restart: unless-stopped
+    entrypoint:
+      - /usr/bin/tini
+      - --
+      - /usr/local/bin/sulion-broker
+    environment:
+      AWS_REGION: "us-east-1"
+      AWS_DEFAULT_REGION: "us-east-1"
+      SULION_SECRET_BROKER_LISTEN: "0.0.0.0:8081"
+      SULION_SECRET_BROKER_MASTER_KEY_PATH: "/var/lib/sulion-broker/master.key"
+      SULION_AUTH_ISSUER_URL: "${SULION_AUTH_ISSUER_URL}"
+      SULION_AUTH_CLIENT_ID: "${SULION_AUTH_CLIENT_ID}"
+      SULION_SECRET_BROKER_DB_URL: "${SULION_SECRET_BROKER_DB_URL}"
+      SULION_SECRET_BROKER_REGISTRATION_TOKEN: "${SULION_SECRET_BROKER_REGISTRATION_TOKEN}"
+    volumes:
+      - /opt/sulion-migration/broker:/var/lib/sulion-broker:ro
+    networks:
+      - sulion
+
+  retrieval:
+    image: ghcr.io/chris-arsenault/sulion/retrieval:${IMAGE_TAG}
+    container_name: sulion-retrieval
+    restart: unless-stopped
+    entrypoint:
+      - /usr/bin/tini
+      - --
+      - /usr/local/bin/sulion-retrieval
+    environment:
+      AWS_REGION: "us-east-1"
+      AWS_DEFAULT_REGION: "us-east-1"
+      SULION_RETRIEVAL_LISTEN: "0.0.0.0:8083"
+      SULION_DB_URL: "${SULION_DB_URL}"
+      SULION_RETRIEVAL_TOKEN: "${SULION_RETRIEVAL_TOKEN}"
+      SULION_RETRIEVAL_EMBEDDING_URL: "http://tei:80"
+      SULION_RETRIEVAL_EMBEDDING_MODEL: "nomic-ai/nomic-embed-text-v1.5"
+      SULION_RETRIEVAL_EMBEDDING_DIMENSIONS: "768"
+      SULION_RETRIEVAL_INDEX_SECONDS: "300"
+    depends_on:
+      - tei
+    networks:
+      - sulion
+
+  frontend:
+    image: ghcr.io/chris-arsenault/sulion/frontend:${IMAGE_TAG}
+    container_name: sulion-frontend
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:30080:80"
+    environment:
+      SULION_COGNITO_USER_POOL_ID: "${SULION_COGNITO_USER_POOL_ID}"
+      SULION_COGNITO_CLIENT_ID: "${SULION_COGNITO_CLIENT_ID}"
+      SULION_COGNITO_DOMAIN: "${SULION_COGNITO_DOMAIN}"
+      SULION_PUBLIC_UPLOAD_ORIGIN: "https://sulion.services.ahara.io"
+      AWS_REGION: "us-east-1"
+      SULION_UPLOAD_BUCKET: "${SULION_UPLOAD_BUCKET}"
+    networks:
+      - sulion
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+networks:
+  sulion:
+    name: sulion-migration

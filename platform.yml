@@ -2,4 +2,3 @@ project: ahara-nas
 prefix: ahara-nas
 stack:
   - nix
-release_branch: release

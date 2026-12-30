@@ -10,6 +10,7 @@ SCRIPTS := scripts/discovery/discover-truenas.sh \
 	scripts/pg-migration/pg-export.sh \
 	scripts/pg-migration/pg-restore.sh \
 	scripts/pg-migration/pg-verify.sh \
+	scripts/temp-ec2-sulion/start-sulion-ec2.sh \
 	tests/test-pg-migration.sh
 
 lint:

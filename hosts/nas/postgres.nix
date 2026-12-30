@@ -1,4 +1,5 @@
-# Native PostgreSQL 18 with pg_trgm (contrib) and pgvector.
+# Native PostgreSQL 18 with pg_trgm (contrib), pgvector, and PostGIS (unifying
+# vellum-and-vector onto the shared PG 18 cluster).
 # Data lives strictly on the ZFS postgres dataset; ConditionPathIsMountPoint
 # prevents PostgreSQL from ever initializing a blank cluster on the boot disk
 # when the pool is unavailable.
@@ -17,7 +18,10 @@ in
   services.postgresql = {
     enable = true;
     package = pkgs.postgresql_18;
-    extensions = ps: with ps; [ pgvector ];
+    extensions = ps: with ps; [
+      pgvector
+      postgis
+    ];
     dataDir = pg.dataDir;
     initdbArgs = [
       "--encoding=UTF8"

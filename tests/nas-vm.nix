@@ -215,7 +215,7 @@ pkgs.testers.runNixOSTest {
         nas.wait_for_unit("nginx.service")
         nas.wait_for_unit("k3s.service")
 
-    with subtest("4. native PostgreSQL 18 with pg_trgm and pgvector"):
+    with subtest("4. native PostgreSQL 18 with pg_trgm, pgvector, and PostGIS"):
         nas.wait_until_succeeds("pg_isready -h 127.0.0.1 -p 5432")
         ver = nas.succeed(
             "su - postgres -c \"psql -Atq -c 'SHOW server_version_num;'\""
@@ -228,6 +228,8 @@ pkgs.testers.runNixOSTest {
             "su - postgres -c 'psql -d vmtest -v ON_ERROR_STOP=1' <<'SQL'\n"
             "CREATE EXTENSION pg_trgm;\n"
             "CREATE EXTENSION vector;\n"
+            "CREATE EXTENSION postgis;\n"
+            "SELECT PostGIS_Version();\n"
             "CREATE TABLE v (e vector(3));\n"
             "INSERT INTO v VALUES ('[1,2,3]');\n"
             "SELECT e <-> '[1,2,3]'::vector FROM v;\n"

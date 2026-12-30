@@ -48,11 +48,20 @@ at the exact same major version).
 - **Trust boundary**: Keep `sulion-enclave` (devbox) outside the production trust boundary; run production EC2 in the existing private VPC subnet reachable over the `ahara-vpn` WireGuard tunnel (`10.42.20.0/23`), with security group restricted to the Lambda SG and WireGuard peer (`192.168.66.0/24`).
 - **Two-way verification**: Rehearse **both** directions (TrueNAS -> EC2, and EC2 -> disposable stock PG 18) before cutting over production writes.
 
-### Stage A — Build & Rehearse Against Temp EC2 PG 18 (Zero Production Impact)
-1. Provision a temporary private EC2 instance with stock PostgreSQL 18 + `pg_trgm` + `pgvector` (`0.8.x`), `en_US.UTF-8` system locale generated, and **>= 250 GB encrypted gp3 EBS** (live active DBs total ~64 GB — `sulion` 49 GB, `harbor` 9.96 GB, `ahara_engineering_quality` 4.76 GB, `sulion_broker` 17 MB — plus WAL and staging dump headroom). Use an instance with >= 4 vCPUs / 16 GiB RAM (e.g. `t3.xlarge` or `m7i-flex.large/xlarge`) so parallel `pg-restore.sh --jobs 4` rebuilds `sulion`'s `pgvector` + `pg_trgm` indexes quickly.
+### Stage A — Build & Rehearse Against Temp EC2 PG 18 + Sulion Control (Zero Production Impact)
+1. Provision a temporary private EC2 instance (`>= 4 vCPUs / 16 GiB RAM`, **>= 250 GB encrypted gp3 EBS**, `en_US.UTF-8` locale) with:
+   - Stock PostgreSQL 18 + `pg_trgm` + `pgvector` (`0.8.x`) + `postgis`, AND
+   - Docker Compose runtime to host the **Sulion control plane** (`sulion-backend`, `sulion-broker`, `sulion-retrieval`, `sulion-frontend`) during the Supermicro rebuild so `sulion.services.ahara.io`, Plan MCP, Brain, and `sulion-enclave` stay live throughout the migration.
 2. Run read-only [`pg-inspect.sh`](../scripts/pg-migration/pg-inspect.sh) against TrueNAS (`192.168.66.3:5432`) as `ahara`.
-3. Run a non-disruptive rehearsal export with [`pg-export.sh`](../scripts/pg-migration/pg-export.sh) (`--databases sulion,sulion_broker,harbor,ahara_engineering_quality` — plus `agents_of_glass` if retained) -> encrypt with `age` -> upload to S3 (`--s3-uri s3://<backup-bucket>/pg-rehearsal/<ts>/`).
+3. Run a non-disruptive rehearsal export with [`pg-export.sh`](../scripts/pg-migration/pg-export.sh) (`--databases sulion,sulion_broker,harbor,ahara_engineering_quality`; `agents_of_glass`, `sonarqube`, and dev `vellum_*` omitted) -> encrypt with `age` -> upload to S3 (`--s3-uri s3://<backup-bucket>/pg-rehearsal/<ts>/`).
 4. From the EC2 host (with native PG 18 installed), fetch from S3, verify SHA-256 manifest, decrypt, and run [`pg-restore.sh`](../scripts/pg-migration/pg-restore.sh) (`--jobs 4`) into the empty EC2 PG 18 cluster. Note: TrueNAS's `ahara` superuser role is recreated automatically from `globals.sql` while target bootstrap `postgres` stays intact.
+5. **Temporary Sulion control plane wiring on EC2** (during Stage B cutover):
+   - Copy `/mnt/apps/apps/sulion-broker/master.key` encrypted to EC2 (`0400`, mounted `:ro` into `sulion-broker`).
+   - Run `sulion-backend` with `SULION_NODE_LAN_CIDR=192.168.66.0/24` (real IP preserved across no-NAT WireGuard) and `SULION_NODE_TLS_SAN=<temp-ec2-private-ip>`.
+   - Use EC2's IAM instance profile (or SSM env) for S3 archive/upload & SSM access instead of `ahara-trust` enrollment from AWS.
+   - Switch `ahara-reverse-proxy` upstream for `sulion.services.ahara.io` to `<temp-ec2-private-ip>:30080` (intra-VPC).
+   - Allow `192.168.66.4 -> <temp-ec2-ip>:{30081,5432}` in `ahara-vpn`, repoint `sulion-enclave` to `wss://<temp-ec2-ip>:30081/ws/nodes` (clearing `control-key.pub` / `control-tls.pem`), and approve the node in the Sulion UI.
+   - Run `nas-text-embeddings-inference` (`ghcr.io/huggingface/text-embeddings-inference:cpu-1.9`, `nomic-embed-text-v1.5`) alongside Sulion on the temp EC2 (`t3.xlarge`, 4 vCPU / 16 GiB RAM, 250 GB gp3 @ 500 MB/s) so semantic Brain/retrieval search and indexing stay 100% live during the rebuild.
 5. Run [`pg-verify.sh`](../scripts/pg-migration/pg-verify.sh) against EC2 PG 18 with real application roles (with scheduled jobs and outbound integrations disabled). Record elapsed restore time and any warnings.
 6. Wipe and re-init the EC2 PG 18 data directory so it is guaranteed empty for Stage B.
 

@@ -40,6 +40,7 @@ in
       wal_compression = "lz4";
       max_wal_senders = 10;
       max_replication_slots = 10;
+      max_worker_processes = 24;
       max_logical_replication_workers = 8;
       max_sync_workers_per_subscription = 2;
       max_slot_wal_keep_size = "20GB";

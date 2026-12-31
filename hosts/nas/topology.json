@@ -215,14 +215,6 @@
       "harbor": {
         "upstream": "http://127.0.0.1:30091",
         "websocket": true
-      },
-      "atlas": {
-        "upstream": "http://192.168.66.3:4123",
-        "websocket": true
-      },
-      "falkordb": {
-        "upstream": "http://127.0.0.1:23001",
-        "websocket": false
       }
     }
   },

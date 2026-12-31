@@ -57,13 +57,13 @@ let
       );
     }
     {
-      name = "non-HTTPS observability cognitoIssuer is rejected";
-      ok = hasErr "cognitoIssuer" (
+      name = "invalid observability influxdbPort is rejected";
+      ok = hasErr "influxdbPort" (
         sitelib.validateSite (
           mkSite {
             topology = baseTopology // {
               observability = baseTopology.observability // {
-                cognitoIssuer = "http://insecure.example";
+                influxdbPort = 99999;
               };
             };
           }

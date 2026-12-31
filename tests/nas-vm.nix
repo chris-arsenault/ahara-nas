@@ -200,7 +200,6 @@ pkgs.testers.runNixOSTest {
         nas.fail("systemctl is-active loki.service")
         nas.fail("systemctl is-active tempo.service")
         nas.fail("systemctl is-active alloy.service")
-        nas.fail("systemctl is-active observability-ingest-gateway.service")
         nas.fail("systemctl is-active k3s.service")
         # No database cluster may have been initialized onto the boot disk.
         nas.fail("test -e /mnt/data/postgres/18/PG_VERSION")
@@ -235,7 +234,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed(
             "systemctl start postgresql.service samba-smbd.service "
             "influxdb2.service victoriametrics.service loki.service tempo.service "
-            "alloy.service observability-ingest-gateway.service k3s.service"
+            "alloy.service k3s.service"
         )
         nas.wait_for_unit("postgresql.service")
         nas.wait_for_unit("samba-smbd.service")
@@ -244,7 +243,6 @@ pkgs.testers.runNixOSTest {
         nas.wait_for_unit("loki.service")
         nas.wait_for_unit("tempo.service")
         nas.wait_for_unit("alloy.service")
-        nas.wait_for_unit("observability-ingest-gateway.service")
         nas.wait_for_unit("nginx.service")
         nas.wait_for_unit("k3s.service")
 
@@ -296,20 +294,15 @@ pkgs.testers.runNixOSTest {
         )
         peer.succeed("grep -qxF 'hello-nas' /tmp/auth-read.txt")
 
-    with subtest("6. native bare-metal observability engines + Envoy JWT gate + Nginx TLS"):
+    with subtest("6. native bare-metal observability engines + Nginx TLS"):
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:18086/ping", timeout=30)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:18428/health", timeout=30)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:13100/ready", timeout=60)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:3200/ready", timeout=60)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:12345/-/ready", timeout=30)
-        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9901/ready", timeout=30)
-        # External ingest ports require a valid Cognito JWT (401 without Bearer token).
-        peer.succeed(
-            "test \"$(curl -s -o /dev/null -w '%{http_code}' http://192.168.66.3:3100/ready)\" = 401"
-        )
-        peer.succeed(
-            "test \"$(curl -s -o /dev/null -w '%{http_code}' http://192.168.66.3:8428/health)\" = 401"
-        )
+        # Internal backend ports must NOT be exposed directly to external LAN clients.
+        peer.fail("curl -sf --connect-timeout 2 http://192.168.66.3:13100/ready")
+        peer.fail("curl -sf --connect-timeout 2 http://192.168.66.3:18428/health")
         peer.wait_until_succeeds(
             "curl -skf https://192.168.66.3/healthz | grep -qxF 'ok'",
             timeout=30,

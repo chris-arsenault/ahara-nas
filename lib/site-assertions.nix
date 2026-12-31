@@ -331,19 +331,9 @@ let
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "cognitoIssuer" ];
-      check = s: isString s && match "https://.+" s != null;
-      describe = "HTTPS URL";
-    }
-    {
-      path = [ "observability" "cognitoJwksUri" ];
-      check = s: isString s && match "https://.+" s != null;
-      describe = "HTTPS URL";
-    }
-    {
-      path = [ "observability" "ingestScope" ];
-      check = s: isString s && stringLength s > 0;
-      describe = "non-empty OAuth ingest scope";
+      path = [ "observability" "alloyHttpPort" ];
+      check = isPort;
+      describe = "port 1-65535";
     }
   ];
 

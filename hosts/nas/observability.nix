@@ -4,7 +4,6 @@
 #   - Loki (stateful log engine on internal :13100, gRPC :9095)
 #   - Tempo (stateful trace engine on internal :3200, gRPC :9096, OTLP :14319/:14320)
 #   - Single native Grafana Alloy (host systemd-journald + OTLP :14317/:14318 -> VM/Loki/Tempo)
-#   - Envoy ingest-gateway (Cognito JWT + RBAC on external :8428/:3100/:4317/:4318)
 #   - prometheus-node-exporter (ZFS/CPU/disk/systemd metrics on :9100)
 #
 # All stateful services run as the canonical `observability:observability`
@@ -12,8 +11,10 @@
 # DynamicUser, ZERO boot-SSD StateDirectory, and strict ConditionPathIsMountPoint
 # guards so blank state can never be initialized onto the boot disk.
 #
-# Grafana (+ custom ahara-source-panel plugin, dashboards, Cognito OAuth, and
-# secret-fetch) + vmagent remain in K3s owned by the ahara-observability repo.
+# Stateless app/edge components owned by ahara-observability (Grafana + custom
+# ahara-source-panel plugin + dashboards + secret-fetch, vmagent, and the
+# Cognito-JWT Envoy ingest-gateway on :3100/:4317/:4318/:8428) run in K3s and
+# talk directly to these bare-metal engines over cni0.
 {
   site,
   pkgs,
@@ -224,236 +225,6 @@ let
     }
   '';
 
-  jwtAuthFilter = {
-    name = "envoy.filters.http.jwt_authn";
-    typed_config = {
-      "@type" = "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication";
-      providers.cognito = {
-        issuer = obs.cognitoIssuer;
-        forward = true;
-        payload_in_metadata = "jwt_payload";
-        remote_jwks = {
-          http_uri = {
-            uri = obs.cognitoJwksUri;
-            cluster = "cognito_jwks";
-            timeout = "5s";
-          };
-          cache_duration = "600s";
-        };
-      };
-      rules = [
-        {
-          match.prefix = "/";
-          requires.provider_name = "cognito";
-        }
-      ];
-    };
-  };
-
-  rbacFilter = {
-    name = "envoy.filters.http.rbac";
-    typed_config = {
-      "@type" = "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC";
-      rules = {
-        action = "ALLOW";
-        policies.ingest-scope = {
-          permissions = [ { any = true; } ];
-          principals = [
-            {
-              metadata = {
-                filter = "envoy.filters.http.jwt_authn";
-                path = [
-                  { key = "jwt_payload"; }
-                  { key = "scope"; }
-                ];
-                value.string_match.contains = obs.ingestScope;
-              };
-            }
-          ];
-        };
-      };
-    };
-  };
-
-  routerFilter = {
-    name = "envoy.filters.http.router";
-    typed_config."@type" = "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router";
-  };
-
-  mkEnvoyListener =
-    {
-      name,
-      port,
-      cluster,
-      codecType ? "AUTO",
-    }:
-    {
-      inherit name;
-      address.socket_address = {
-        address = "0.0.0.0";
-        port_value = port;
-      };
-      filter_chains = [
-        {
-          filters = [
-            {
-              name = "envoy.filters.network.http_connection_manager";
-              typed_config = {
-                "@type" =
-                  "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager";
-                stat_prefix = name;
-                codec_type = codecType;
-                route_config = {
-                  inherit name;
-                  virtual_hosts = [
-                    {
-                      inherit name;
-                      domains = [ "*" ];
-                      routes = [
-                        {
-                          match.prefix = "/";
-                          route = {
-                            inherit cluster;
-                            timeout = "0s";
-                          };
-                        }
-                      ];
-                    }
-                  ];
-                };
-                http_filters = [
-                  jwtAuthFilter
-                  rbacFilter
-                  routerFilter
-                ];
-              };
-            }
-          ];
-        }
-      ];
-    };
-
-  mkLocalCluster =
-    {
-      name,
-      port,
-      http2 ? false,
-    }:
-    {
-      inherit name;
-      type = "STATIC";
-      connect_timeout = "5s";
-      load_assignment = {
-        cluster_name = name;
-        endpoints = [
-          {
-            lb_endpoints = [
-              {
-                endpoint.address.socket_address = {
-                  address = "127.0.0.1";
-                  port_value = port;
-                };
-              }
-            ];
-          }
-        ];
-      };
-    }
-    // (
-      if http2 then
-        {
-          typed_extension_protocol_options."envoy.extensions.upstreams.http.v3.HttpProtocolOptions" = {
-            "@type" = "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions";
-            explicit_http_config.http2_protocol_options = { };
-          };
-        }
-      else
-        { }
-    );
-
-  envoyConfig = yaml.generate "observability-ingest-envoy.yaml" {
-    node = {
-      id = "ahara-ingest-gateway";
-      cluster = "ahara-observability";
-    };
-    static_resources = {
-      listeners = [
-        (mkEnvoyListener {
-          name = "victoriametrics";
-          port = obs.victoriametricsIngestPort;
-          cluster = "victoriametrics";
-        })
-        (mkEnvoyListener {
-          name = "loki";
-          port = obs.lokiIngestPort;
-          cluster = "loki";
-        })
-        (mkEnvoyListener {
-          name = "otlp_http";
-          port = obs.otlpHttpIngestPort;
-          cluster = "alloy_http";
-        })
-        (mkEnvoyListener {
-          name = "otlp_grpc";
-          port = obs.otlpGrpcIngestPort;
-          cluster = "alloy_grpc";
-          codecType = "HTTP2";
-        })
-      ];
-      clusters = [
-        (mkLocalCluster {
-          name = "victoriametrics";
-          port = obs.victoriametricsInternalPort;
-        })
-        (mkLocalCluster {
-          name = "loki";
-          port = obs.lokiInternalPort;
-        })
-        (mkLocalCluster {
-          name = "alloy_http";
-          port = obs.alloyOtlpHttpPort;
-        })
-        (mkLocalCluster {
-          name = "alloy_grpc";
-          port = obs.alloyOtlpGrpcPort;
-          http2 = true;
-        })
-        {
-          name = "cognito_jwks";
-          type = "LOGICAL_DNS";
-          connect_timeout = "5s";
-          dns_lookup_family = "V4_ONLY";
-          load_assignment = {
-            cluster_name = "cognito_jwks";
-            endpoints = [
-              {
-                lb_endpoints = [
-                  {
-                    endpoint.address.socket_address = {
-                      address = obs.cognitoJwksHost;
-                      port_value = 443;
-                    };
-                  }
-                ];
-              }
-            ];
-          };
-          transport_socket = {
-            name = "envoy.transport_sockets.tls";
-            typed_config = {
-              "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext";
-              sni = obs.cognitoJwksHost;
-            };
-          };
-        }
-      ];
-    };
-    admin.address.socket_address = {
-      address = "127.0.0.1";
-      port_value = obs.envoyAdminPort;
-    };
-  };
-
   obsCommonUnit = {
     after = [
       "network.target"
@@ -535,32 +306,6 @@ in
       SupplementaryGroups = [ "systemd-journal" ];
       ExecStartPre = "${pkgs.coreutils}/bin/install -d -m 0750 ${obsDir}/alloy ${obsDir}/alloy/data";
       ExecStart = "${pkgs.grafana-alloy}/bin/alloy run --disable-reporting --server.http.listen-addr=0.0.0.0:${toString obs.alloyHttpPort} --storage.path=${obsDir}/alloy/data ${alloyConfig}";
-    };
-  };
-
-  systemd.services.observability-ingest-gateway = {
-    description = "Envoy JWT-authenticated observability ingest gateway";
-    after = [
-      "network-online.target"
-      "zfs-mount.service"
-      "zfs-ensure-datasets.service"
-      "victoriametrics.service"
-      "loki.service"
-      "alloy.service"
-    ];
-    wants = [ "network-online.target" ];
-    wantedBy = [ "multi-user.target" ];
-    unitConfig.ConditionPathIsMountPoint = obsDir;
-    serviceConfig = {
-      User = "observability";
-      Group = "observability";
-      Restart = "on-failure";
-      RestartSec = "5s";
-      NoNewPrivileges = true;
-      PrivateTmp = true;
-      ProtectSystem = "strict";
-      ProtectHome = true;
-      ExecStart = "${pkgs.envoy}/bin/envoy -c ${envoyConfig}";
     };
   };
 }

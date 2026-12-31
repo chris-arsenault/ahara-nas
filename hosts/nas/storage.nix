@@ -143,7 +143,6 @@ in
       "loki.service"
       "tempo.service"
       "alloy.service"
-      "observability-ingest-gateway.service"
       "k3s.service"
     ];
     serviceConfig = {

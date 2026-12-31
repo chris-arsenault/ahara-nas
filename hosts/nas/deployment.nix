@@ -86,8 +86,6 @@ let
       check "tempo ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.tempoHttpPort}/ready
       settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alloyHttpPort}/-/ready || true
       check "alloy ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alloyHttpPort}/-/ready
-      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.envoyAdminPort}/ready || true
-      check "observability-ingest-gateway ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.envoyAdminPort}/ready
 
       if [ -r ${site.tls.certificate} ] && [ -r ${site.tls.certificateKey} ]; then
         settle 10 curl -skf --connect-timeout 3 https://127.0.0.1/healthz || true

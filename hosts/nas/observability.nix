@@ -27,6 +27,22 @@ let
   obsDir = site.storage.mounts.observability;
   yaml = pkgs.formats.yaml { };
 
+  # Official InfluxData static-pie 2.9.1 binary matching the existing house-sensors
+  # KV migration level (nixpkgs 26.05 ships 2.7.12, which refuses 2.9.1 metadata).
+  influxdb2_9_1 = pkgs.stdenvNoCC.mkDerivation rec {
+    pname = "influxdb2-server";
+    version = "2.9.1";
+    src = pkgs.fetchurl {
+      url = "https://dl.influxdata.com/influxdb/releases/influxdb2-${version}_linux_amd64.tar.gz";
+      hash = "sha256-di5PyCXEOG4MUTjnw/kfx3gIHbK62h7EcGbnhr9V2f8=";
+    };
+    dontConfigure = true;
+    dontBuild = true;
+    installPhase = ''
+      install -D -m 0755 influxd "$out/bin/influxd"
+    '';
+  };
+
   lokiConfig = yaml.generate "loki.yaml" {
     auth_enabled = false;
     server = {
@@ -269,7 +285,7 @@ in
         "INFLUX_CONFIGS_PATH=${obsDir}/influxdb-config/influx-configs"
       ];
       ExecStartPre = "${pkgs.coreutils}/bin/install -d -m 0750 ${obsDir}/influxdb ${obsDir}/influxdb-config";
-      ExecStart = "${pkgs.influxdb2-server}/bin/influxd --bolt-path=${obsDir}/influxdb/influxd.bolt --engine-path=${obsDir}/influxdb/engine --sqlite-path=${obsDir}/influxdb/influxd.sqlite --http-bind-address=:${toString obs.influxdbPort}";
+      ExecStart = "${influxdb2_9_1}/bin/influxd --bolt-path=${obsDir}/influxdb/influxd.bolt --engine-path=${obsDir}/influxdb/engine --sqlite-path=${obsDir}/influxdb/influxd.sqlite --http-bind-address=:${toString obs.influxdbPort}";
     };
   };
 

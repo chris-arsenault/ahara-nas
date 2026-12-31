@@ -122,20 +122,35 @@ if zpool list -H -o name "$POOL" >/dev/null 2>&1; then
   zpool destroy "$POOL"
 fi
 
-for d in "${DISKS[@]}"; do
-  for p in "${d}"-part*; do
-    [[ -e "$p" ]] || continue
-    zpool labelclear -f "$p" 2>/dev/null || true
-    wipefs -af "$p"
+wipe_disks() {
+  udevadm settle
+  for d in "${DISKS[@]}"; do
+    for p in "${d}"-part*; do
+      [[ -e "$p" ]] || continue
+      zpool labelclear -f "$p" 2>/dev/null || true
+      wipefs --lock=yes -af "$p"
+    done
+    zpool labelclear -f "$d" 2>/dev/null || true
+    wipefs --lock=yes -af "$d"
+    udevadm settle
+    partx -d "$d" 2>/dev/null || true
   done
-  zpool labelclear -f "$d" 2>/dev/null || true
-  wipefs -af "$d"
-  blockdev --rereadpt "$d"
-done
-udevadm settle
+  udevadm settle
+}
 
-echo "Creating RAID10 pool '${POOL}'..."
-"${ZPOOL_ARGS[@]}"
+create_ok=false
+for attempt in 1 2 3; do
+  wipe_disks
+  echo "Creating RAID10 pool '${POOL}' (attempt ${attempt}/3)..."
+  if "${ZPOOL_ARGS[@]}"; then
+    create_ok=true
+    break
+  fi
+  echo "zpool create failed on attempt ${attempt}; settling udev before retry..." >&2
+  udevadm settle
+  sleep 2
+done
+[[ "$create_ok" == "true" ]] || die "failed to create ZFS pool '${POOL}' after 3 attempts"
 
 if command -v nas-ensure-datasets >/dev/null 2>&1; then
   echo "Applying declarative dataset layout via nas-ensure-datasets..."

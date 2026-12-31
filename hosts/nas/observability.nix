@@ -963,7 +963,18 @@ in
     port = obs.ipmiExporterPort;
     openFirewall = false;
   };
-  systemd.services.prometheus-ipmi-exporter.unitConfig.ConditionPathExists = "/dev/ipmi0";
+  systemd.services.prometheus-ipmi-exporter = {
+    unitConfig.ConditionPathExists = "/dev/ipmi0";
+    serviceConfig = {
+      # NixOS defaults PrivateDevices=true and DynamicUser=true, which hides
+      # /dev/ipmi0 from in-band FreeIPMI collection on the Supermicro BMC.
+      PrivateDevices = lib.mkForce false;
+      DeviceAllow = lib.mkForce [ "/dev/ipmi0 rw" ];
+      DynamicUser = lib.mkForce false;
+      User = lib.mkForce "root";
+      Group = lib.mkForce "root";
+    };
+  };
 
   # 4. PostgreSQL 18 exporter (local peer socket via pg_monitor/postgres).
   services.prometheus.exporters.postgres = {
@@ -1115,6 +1126,7 @@ in
       Type = "simple";
       ExecStart = "${pkgs.python3}/bin/python3 ${alertSesBridgeScript}";
       Environment = [
+        "HOME=/tmp"
         "AWS_CONFIG_FILE=${awsConfig}"
         "BRIDGE_PORT=${toString obs.alertSesBridgePort}"
         "ALERT_FROM=${aws.alertFrom}"
@@ -1142,7 +1154,10 @@ in
     serviceConfig = {
       Type = "oneshot";
       ExecStart = lib.getExe heartbeatScript;
-      Environment = [ "AWS_CONFIG_FILE=${awsConfig}" ];
+      Environment = [
+        "HOME=/tmp"
+        "AWS_CONFIG_FILE=${awsConfig}"
+      ];
       Path = [ pkgs.bash ];
       LoadCredential = [ "ahara-identity-key:${id.key}" ];
       NoNewPrivileges = true;

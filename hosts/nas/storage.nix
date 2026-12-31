@@ -221,7 +221,10 @@ in
     enable = true;
     autodetect = true;
     defaults.autodetected = "-a -o on -S on -n standby,q -s (S/../../7/02|L/../01/./03) -W 4,50,60 -m <nomailer> -M exec ${smartdAlertHook}";
-    notifications.systembus-notify.enable = false;
+    notifications = {
+      wall.enable = false;
+      systembus-notify.enable = false;
+    };
   };
 
   systemd.services.zfs-ensure-datasets = {

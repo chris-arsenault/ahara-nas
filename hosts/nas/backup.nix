@@ -214,7 +214,10 @@ in
     serviceConfig = {
       Type = "oneshot";
       ExecStart = lib.getExe backupScript;
-      Environment = [ "AWS_CONFIG_FILE=${awsConfig}" ];
+      Environment = [
+        "HOME=/tmp"
+        "AWS_CONFIG_FILE=${awsConfig}"
+      ];
       Path = [ pkgs.bash ];
       LoadCredential = [ "ahara-identity-key:${id.key}" ];
       # Root needed for runuser -u postgres and reading root-only master.key

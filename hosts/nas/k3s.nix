@@ -3,12 +3,9 @@
 #     VPC 10.42.20.0/23 over WireGuard is never hijacked)
 #   - Traefik disabled (native NixOS Nginx owns *.local.ahara.io)
 #   - --tls-san including 127.0.0.1 for AWS SSM port-forwarding from CI
-#   - Declarative namespaces (sulion + 9 app namespaces)
-#   - PriorityClasses protecting sulion above batch/lower-priority apps
-#   - Standard read-only ClusterRole + ServiceAccount for sulion-enclave agents
-#     (pods, pods/log, events, workloads — ZERO secrets, exec, or writes)
-#   - Mount-dependency guard on /mnt/data/k3s (data-dir + PVC storage on RAID10,
-#     never on the boot SSD) and ordering after PostgreSQL 18
+#   - Cluster-scoped platform primitives ONLY: PriorityClasses + read-only agent
+#     RBAC (each workload repo's Terraform creates and owns its own namespace)
+#   - Mount-dependency guards on every ZFS dataset K3s and its pods touch
 {
   site,
   pkgs,
@@ -20,22 +17,6 @@ let
   yaml = pkgs.formats.yaml { };
 
   k3sManifests = {
-    "ahara-namespaces.yaml" = yaml.generate "ahara-namespaces.yaml" {
-      apiVersion = "v1";
-      kind = "List";
-      items = map (ns: {
-        apiVersion = "v1";
-        kind = "Namespace";
-        metadata = {
-          name = ns;
-          labels = {
-            "app.kubernetes.io/managed-by" = "ahara-nas";
-            "ahara.io/lane" = if ns == "sulion" then "control-plane" else "app";
-          };
-        };
-      }) k.namespaces;
-    };
-
     "ahara-priority-classes.yaml" = yaml.generate "ahara-priority-classes.yaml" {
       apiVersion = "v1";
       kind = "List";
@@ -174,6 +155,7 @@ let
       mountpoint -q ${site.storage.mounts.k3s}
       dir="${site.storage.mounts.k3s}/server/manifests"
       install -d -m 0700 "$dir"
+      rm -f "$dir/ahara-namespaces.yaml"
       ${pkgs.lib.concatStringsSep "\n" (
         pkgs.lib.mapAttrsToList (name: src: ''ln -sfn "${src}" "$dir/${name}"'') k3sManifests
       )}
@@ -213,7 +195,7 @@ let
           context:
             cluster: ahara-nas
             user: sulion-agent-reader
-            namespace: sulion
+            namespace: default
       current-context: ahara-nas-readonly
       users:
         - name: sulion-agent-reader

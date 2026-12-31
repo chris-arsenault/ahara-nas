@@ -63,7 +63,7 @@ pkgs.testers.runNixOSTest {
       ];
 
       virtualisation.vlans = [ 1 ];
-      virtualisation.memorySize = 3072;
+      virtualisation.memorySize = 4096;
       virtualisation.cores = 2;
       virtualisation.diskSize = 4096;
       virtualisation.emptyDiskImages = [ 2048 ];
@@ -195,13 +195,20 @@ pkgs.testers.runNixOSTest {
         # Dependent services MUST NOT start.
         nas.fail("systemctl is-active postgresql.service")
         nas.fail("systemctl is-active samba-smbd.service")
+        nas.fail("systemctl is-active influxdb2.service")
+        nas.fail("systemctl is-active victoriametrics.service")
+        nas.fail("systemctl is-active loki.service")
+        nas.fail("systemctl is-active tempo.service")
+        nas.fail("systemctl is-active alloy.service")
+        nas.fail("systemctl is-active observability-ingest-gateway.service")
         nas.fail("systemctl is-active k3s.service")
         # No database cluster may have been initialized onto the boot disk.
         nas.fail("test -e /mnt/data/postgres/18/PG_VERSION")
+        nas.fail("test -e /mnt/data/observability/influxdb")
         # Recovery SSH MUST remain active.
         nas.succeed("systemctl is-active sshd.service")
 
-    with subtest("3. mount datasets and bring up PG 18, Samba, Nginx, and K3s"):
+    with subtest("3. mount datasets and bring up PG 18, Samba, Observability, Nginx, and K3s"):
         nas.succeed("""
           mkfs.ext4 -F -L nasdata /dev/vdb
           mkdir -p /mnt/data-backing
@@ -211,6 +218,8 @@ pkgs.testers.runNixOSTest {
           mount --bind /mnt/data-backing/postgres /mnt/data/postgres
           mount --bind /mnt/data-backing/sulion /mnt/data/sulion
           mount --bind /mnt/data-backing/observability /mnt/data/observability
+          chown observability:observability /mnt/data/observability
+          chmod 0755 /mnt/data/observability
           mount --bind /mnt/data-backing/shares /mnt/data/shares
           mkdir -p /mnt/data/shares/{music,installers,scratch}
           mount --bind /mnt/data-backing/shares-music /mnt/data/shares/music
@@ -223,9 +232,19 @@ pkgs.testers.runNixOSTest {
           chmod 2775 /mnt/data/shares/{music,installers,scratch}
           setfacl -m u:share:rwx,g:share:r-x,o::---,d:u:share:rwx,d:g:share:r-x,d:o::--- /mnt/data/shares/music
         """)
-        nas.succeed("systemctl start postgresql.service samba-smbd.service k3s.service")
+        nas.succeed(
+            "systemctl start postgresql.service samba-smbd.service "
+            "influxdb2.service victoriametrics.service loki.service tempo.service "
+            "alloy.service observability-ingest-gateway.service k3s.service"
+        )
         nas.wait_for_unit("postgresql.service")
         nas.wait_for_unit("samba-smbd.service")
+        nas.wait_for_unit("influxdb2.service")
+        nas.wait_for_unit("victoriametrics.service")
+        nas.wait_for_unit("loki.service")
+        nas.wait_for_unit("tempo.service")
+        nas.wait_for_unit("alloy.service")
+        nas.wait_for_unit("observability-ingest-gateway.service")
         nas.wait_for_unit("nginx.service")
         nas.wait_for_unit("k3s.service")
 
@@ -277,7 +296,20 @@ pkgs.testers.runNixOSTest {
         )
         peer.succeed("grep -qxF 'hello-nas' /tmp/auth-read.txt")
 
-    with subtest("6. native Nginx *.local.ahara.io wildcard TLS"):
+    with subtest("6. native bare-metal observability engines + Envoy JWT gate + Nginx TLS"):
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:18086/ping", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:18428/health", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:13100/ready", timeout=60)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:3200/ready", timeout=60)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:12345/-/ready", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9901/ready", timeout=30)
+        # External ingest ports require a valid Cognito JWT (401 without Bearer token).
+        peer.succeed(
+            "test \"$(curl -s -o /dev/null -w '%{http_code}' http://192.168.66.3:3100/ready)\" = 401"
+        )
+        peer.succeed(
+            "test \"$(curl -s -o /dev/null -w '%{http_code}' http://192.168.66.3:8428/health)\" = 401"
+        )
         peer.wait_until_succeeds(
             "curl -skf https://192.168.66.3/healthz | grep -qxF 'ok'",
             timeout=30,
@@ -286,19 +318,16 @@ pkgs.testers.runNixOSTest {
         nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-nas-tls/wildcard.key")
         nas.fail("systemctl list-units --all | grep -q acme")
 
-    with subtest("7. K3s namespaces, PriorityClasses, and read-only agent RBAC from sulion-enclave"):
+    with subtest("7. K3s cluster-scoped PriorityClasses and read-only agent RBAC (no hardcoded app namespaces)"):
         nas.wait_until_succeeds(
             "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz | grep -qxF ok",
             timeout=180,
         )
         nas.wait_until_succeeds(
-            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get namespace sulion -o jsonpath='{.metadata.labels.ahara\\.io/lane}' | grep -qxF control-plane",
+            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get priorityclass sulion-critical -o jsonpath='{.value}' | grep -qxF 1000000",
             timeout=120,
         )
-        nas.wait_until_succeeds(
-            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get priorityclass sulion-critical -o jsonpath='{.value}' | grep -qxF 1000000",
-            timeout=60,
-        )
+        nas.fail("KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get namespace airwave")
         nas.wait_until_succeeds(
             "nas-render-agent-kubeconfig > /tmp/agent-kubeconfig",
             timeout=120,
@@ -307,14 +336,14 @@ pkgs.testers.runNixOSTest {
         peer.succeed(f"cat <<'EOF' > /tmp/agent-kubeconfig\n{kc}\nEOF")
         # Exercise from 192.168.66.4 (sulion-enclave source IP).
         peer.succeed("ip route replace 192.168.66.3/32 dev eth1 src 192.168.66.4")
-        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig get namespaces | grep -q sulion")
+        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig get namespaces | grep -q kube-system")
         peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods --all-namespaces | grep -qxF yes")
-        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods/log -n sulion | grep -qxF yes")
+        peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods/log --all-namespaces | grep -qxF yes")
         peer.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i list events --all-namespaces | grep -qxF yes")
         # Must NOT have secret read, exec, or write access!
         peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get secrets --all-namespaces")
-        peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i create pods/exec -n sulion")
-        peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i delete pods -n sulion")
+        peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i create pods/exec --all-namespaces")
+        peer.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i delete pods --all-namespaces")
 
     with subtest("8. nas-health-check passes directly and under shell-less systemd-run"):
         out = nas.succeed("nas-health-check")

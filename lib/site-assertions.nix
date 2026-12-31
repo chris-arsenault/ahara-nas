@@ -291,11 +291,6 @@ let
       describe = "IPv4 address";
     }
     {
-      path = [ "k3s" "namespaces" ];
-      check = l: isList l && length l > 0 && all isString l;
-      describe = "non-empty list of Kubernetes namespaces";
-    }
-    {
       path = [ "deployment" "repoUrl" ];
       check = s: isString s && match "(https|git|ssh)://.*|git@.*" s != null;
       describe = "repository URL";
@@ -311,14 +306,44 @@ let
       describe = "poll interval 1-60 minutes";
     }
     {
-      path = [ "observability" "lokiPushUrl" ];
-      check = s: isString s && match "https?://.+" s != null;
-      describe = "HTTP(S) URL";
-    }
-    {
       path = [ "observability" "nodeExporterPort" ];
       check = isPort;
       describe = "port 1-65535";
+    }
+    {
+      path = [ "observability" "influxdbPort" ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [ "observability" "victoriametricsInternalPort" ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [ "observability" "lokiInternalPort" ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [ "observability" "tempoHttpPort" ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [ "observability" "cognitoIssuer" ];
+      check = s: isString s && match "https://.+" s != null;
+      describe = "HTTPS URL";
+    }
+    {
+      path = [ "observability" "cognitoJwksUri" ];
+      check = s: isString s && match "https://.+" s != null;
+      describe = "HTTPS URL";
+    }
+    {
+      path = [ "observability" "ingestScope" ];
+      check = s: isString s && stringLength s > 0;
+      describe = "non-empty OAuth ingest scope";
     }
   ];
 
@@ -461,12 +486,6 @@ let
         [ ]
       else
         [ "site.k3s.clusterDns must be inside site.k3s.serviceCidr" ]
-    )
-    ++ (
-      if elem "sulion" k.namespaces then
-        [ ]
-      else
-        [ "site.k3s.namespaces must include 'sulion' (dual primary responsibility)" ]
     )
     ++ (
       if hasPrefix "${s.postgres}/" site.postgres.dataDir then

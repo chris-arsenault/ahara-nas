@@ -57,13 +57,13 @@ let
       );
     }
     {
-      name = "missing sulion namespace is rejected";
-      ok = hasErr "must include 'sulion'" (
+      name = "non-HTTPS observability cognitoIssuer is rejected";
+      ok = hasErr "cognitoIssuer" (
         sitelib.validateSite (
           mkSite {
             topology = baseTopology // {
-              k3s = baseTopology.k3s // {
-                namespaces = [ "airwave" ];
+              observability = baseTopology.observability // {
+                cognitoIssuer = "http://insecure.example";
               };
             };
           }

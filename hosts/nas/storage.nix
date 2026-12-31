@@ -138,6 +138,12 @@ in
       "postgresql-prepare-datadir.service"
       "postgresql.service"
       "samba-smbd.service"
+      "influxdb2.service"
+      "victoriametrics.service"
+      "loki.service"
+      "tempo.service"
+      "alloy.service"
+      "observability-ingest-gateway.service"
       "k3s.service"
     ];
     serviceConfig = {

@@ -230,22 +230,30 @@
     "apiPort": 6443,
     "clusterCidr": "10.244.0.0/16",
     "serviceCidr": "10.245.0.0/16",
-    "clusterDns": "10.245.0.10",
-    "namespaces": [
-      "sulion",
-      "ahara-observability",
-      "airwave",
-      "house-sensors",
-      "harbor",
-      "vellum-and-vector",
-      "antropy",
-      "nas-falkordb",
-      "nas-text-embeddings-inference"
-    ]
+    "clusterDns": "10.245.0.10"
   },
   "observability": {
-    "lokiPushUrl": "http://127.0.0.1:3100/loki/api/v1/push",
-    "nodeExporterPort": 9100
+    "nodeExporterPort": 9100,
+    "influxdbPort": 18086,
+    "victoriametricsInternalPort": 18428,
+    "victoriametricsIngestPort": 8428,
+    "lokiInternalPort": 13100,
+    "lokiGrpcPort": 9095,
+    "lokiIngestPort": 3100,
+    "tempoHttpPort": 3200,
+    "tempoGrpcPort": 9096,
+    "tempoOtlpGrpcPort": 14319,
+    "tempoOtlpHttpPort": 14320,
+    "alloyHttpPort": 12345,
+    "alloyOtlpGrpcPort": 14317,
+    "alloyOtlpHttpPort": 14318,
+    "otlpGrpcIngestPort": 4317,
+    "otlpHttpIngestPort": 4318,
+    "envoyAdminPort": 9901,
+    "cognitoIssuer": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XYYtBMb93",
+    "cognitoJwksUri": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XYYtBMb93/.well-known/jwks.json",
+    "cognitoJwksHost": "cognito-idp.us-east-1.amazonaws.com",
+    "ingestScope": "observability/ingest"
   },
   "deployment": {
     "repoUrl": "https://github.com/chris-arsenault/ahara-nas.git",

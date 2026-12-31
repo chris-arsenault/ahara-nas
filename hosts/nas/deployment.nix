@@ -76,6 +76,19 @@ let
       check "postgresql 18 ready" pg_isready -h 127.0.0.1 -p ${toString site.postgres.port}
       check "samba-smbd active" systemctl is-active samba-smbd
 
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.influxdbPort}/ping || true
+      check "influxdb2 healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.influxdbPort}/ping
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.victoriametricsInternalPort}/health || true
+      check "victoriametrics healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.victoriametricsInternalPort}/health
+      settle 20 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.lokiInternalPort}/ready || true
+      check "loki ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.lokiInternalPort}/ready
+      settle 20 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.tempoHttpPort}/ready || true
+      check "tempo ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.tempoHttpPort}/ready
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alloyHttpPort}/-/ready || true
+      check "alloy ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alloyHttpPort}/-/ready
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.envoyAdminPort}/ready || true
+      check "observability-ingest-gateway ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.envoyAdminPort}/ready
+
       if [ -r ${site.tls.certificate} ] && [ -r ${site.tls.certificateKey} ]; then
         settle 10 curl -skf --connect-timeout 3 https://127.0.0.1/healthz || true
         check "nginx TLS healthy" curl -skf --connect-timeout 3 https://127.0.0.1/healthz

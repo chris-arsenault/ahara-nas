@@ -142,6 +142,48 @@ let
         }
       ];
     };
+
+    "ahara-ci-deployer.yaml" = yaml.generate "ahara-ci-deployer.yaml" {
+      apiVersion = "v1";
+      kind = "List";
+      items = [
+        {
+          apiVersion = "v1";
+          kind = "ServiceAccount";
+          metadata = {
+            name = "github-ci-deployer";
+            namespace = "kube-system";
+          };
+        }
+        {
+          apiVersion = "v1";
+          kind = "Secret";
+          metadata = {
+            name = "github-ci-deployer-token";
+            namespace = "kube-system";
+            annotations."kubernetes.io/service-account.name" = "github-ci-deployer";
+          };
+          type = "kubernetes.io/service-account-token";
+        }
+        {
+          apiVersion = "rbac.authorization.k8s.io/v1";
+          kind = "ClusterRoleBinding";
+          metadata.name = "ahara-ci-deployer";
+          roleRef = {
+            apiGroup = "rbac.authorization.k8s.io";
+            kind = "ClusterRole";
+            name = "cluster-admin";
+          };
+          subjects = [
+            {
+              kind = "ServiceAccount";
+              name = "github-ci-deployer";
+              namespace = "kube-system";
+            }
+          ];
+        }
+      ];
+    };
   };
 
   syncManifests = pkgs.writeShellApplication {

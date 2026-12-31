@@ -117,6 +117,20 @@ let
         )
       );
     }
+    {
+      name = "missing declarative postgres dataset is rejected";
+      ok = hasErr "must declare mountpoints for postgres" (
+        sitelib.validateSite (
+          mkSite {
+            topology = baseTopology // {
+              storage = baseTopology.storage // {
+                datasets = builtins.filter (d: d.name != "apps/postgres") baseTopology.storage.datasets;
+              };
+            };
+          }
+        )
+      );
+    }
   ];
 
   failures = builtins.filter (c: !c.ok) cases;

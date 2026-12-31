@@ -117,6 +117,12 @@ pkgs.testers.runNixOSTest {
       services.zfs.autoScrub.enable = lib.mkForce false;
       services.zfs.autoSnapshot.enable = lib.mkForce false;
       services.zfs.trim.enable = lib.mkForce false;
+      services.postgresql.settings = {
+        shared_buffers = "128MB";
+        effective_cache_size = "512MB";
+        maintenance_work_mem = "64MB";
+        work_mem = "8MB";
+      };
       systemd.network.wait-online.enable = lib.mkForce false;
       boot.consoleLogLevel = lib.mkForce 3;
       boot.kernelParams = [ "quiet" ];

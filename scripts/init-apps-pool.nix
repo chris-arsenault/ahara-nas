@@ -1,0 +1,18 @@
+{
+  pkgs,
+  self,
+}:
+pkgs.writeShellApplication {
+  name = "init-apps-pool";
+  runtimeInputs = with pkgs; [
+    acl
+    coreutils
+    jq
+    util-linux
+    zfs
+  ];
+  text = ''
+    export NAS_TOPOLOGY_JSON=${self}/hosts/nas/topology.json
+    exec ${pkgs.bash}/bin/bash ${./init-apps-pool.sh} "$@"
+  '';
+}

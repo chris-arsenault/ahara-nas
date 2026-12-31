@@ -181,6 +181,21 @@ let
       describe = "ZFS pool name";
     }
     {
+      path = [ "storage" "poolOptions" "ashift" ];
+      check = v: isInt v && (v == 12 || v == 13);
+      describe = "ZFS ashift (12 or 13)";
+    }
+    {
+      path = [ "storage" "rootProperties" ];
+      check = v: isAttrs v && length (builtins.attrNames v) > 0;
+      describe = "non-empty ZFS root dataset property map";
+    }
+    {
+      path = [ "storage" "datasets" ];
+      check = l: isList l && length l > 0 && all isAttrs l;
+      describe = "non-empty list of declarative ZFS datasets";
+    }
+    {
       path = [ "storage" "mounts" "postgres" ];
       check = isAbsPath;
       describe = "absolute path";
@@ -338,6 +353,41 @@ let
           )
         ) (builtins.attrNames site.samba.shares)
       );
+      datasetErrors =
+        let
+          pool = site.storage.poolName;
+          dsList = site.storage.datasets;
+          dsMountpoints = map (d: d.mountpoint or "") dsList;
+        in
+        concatLists (
+          map (
+            d:
+            (
+              if isString (d.name or null) && hasPrefix "${pool}/" d.name then
+                [ ]
+              else
+                [ "site.storage.datasets entry '${d.name or "<missing>"}' must live under pool '${pool}/'" ]
+            )
+            ++ (
+              if isAbsPath (d.mountpoint or "") then
+                [ ]
+              else
+                [ "site.storage.datasets.${d.name or "<missing>"}.mountpoint must be an absolute path" ]
+            )
+            ++ (
+              if isAttrs (d.properties or null) then
+                [ ]
+              else
+                [ "site.storage.datasets.${d.name or "<missing>"}.properties must be an attrset" ]
+            )
+          ) dsList
+        )
+        ++ (
+          if elem s.postgres dsMountpoints && elem s.shares dsMountpoints && elem s.apps dsMountpoints then
+            [ ]
+          else
+            [ "site.storage.datasets must declare mountpoints for postgres (${s.postgres}), shares (${s.shares}), and apps (${s.apps})" ]
+        );
       concatLists = builtins.concatLists;
     in
     (
@@ -400,7 +450,8 @@ let
       else
         [ "site.postgres.dataDir must live under storage.mounts.postgres (${s.postgres}/)" ]
     )
-    ++ shareErrors;
+    ++ shareErrors
+    ++ datasetErrors;
 
   validateSite =
     site:

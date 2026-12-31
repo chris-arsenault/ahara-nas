@@ -1,24 +1,101 @@
-# OpenZFS pool hygiene, SMART health monitoring, and mountpoint stubs.
-# Dependent services (postgresql, samba-smbd, k3s) each declare
-# ConditionPathIsMountPoint + RequiresMountsFor on their respective dataset
-# mountpoint so a missing ZFS pool never initializes blank state on the boot
-# disk while SSH stays available for recovery.
-{ site, ... }:
+# Declarative OpenZFS pool hygiene, dataset layout/tuning, SMART health
+# monitoring, and mountpoint stubs.
+#
+# Safety invariant:
+#   - zfs-ensure-datasets.service runs ONLY when the ZFS pool is actually
+#     imported (`zpool list -H -o name <pool>`). If the pool is absent or
+#     unimported, it exits cleanly without touching the boot disk, so
+#     ConditionPathIsMountPoint on postgresql, samba-smbd, and k3s still
+#     prevents blank state from ever being initialized on the boot SSD.
+{
+  site,
+  lib,
+  pkgs,
+  ...
+}:
 let
-  m = site.storage.mounts;
+  st = site.storage;
+  m = st.mounts;
+  pool = st.poolName;
+
+  setPropCmd =
+    dataset: key: val:
+    ''zfs set ${lib.escapeShellArg "${key}=${toString val}"} ${lib.escapeShellArg dataset}'';
+
+  rootPropCmds = lib.concatStringsSep "\n" (
+    lib.mapAttrsToList (k: v: setPropCmd pool k v) st.rootProperties
+  );
+
+  datasetCmd =
+    ds:
+    let
+      props = (ds.properties or { }) // {
+        mountpoint = ds.mountpoint;
+      };
+      propLines = lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (k: v: setPropCmd ds.name k v) props
+      );
+      ownerLines = lib.optionalString (ds ? owner && ds ? group) ''
+        chown ${lib.escapeShellArg "${ds.owner}:${ds.group}"} ${lib.escapeShellArg ds.mountpoint}
+      '';
+      modeLines = lib.optionalString (ds ? mode) ''
+        chmod ${lib.escapeShellArg ds.mode} ${lib.escapeShellArg ds.mountpoint}
+      '';
+      aclLines = lib.optionalString (ds ? defaultAcl) ''
+        setfacl -d -m ${lib.escapeShellArg ds.defaultAcl} ${lib.escapeShellArg ds.mountpoint}
+      '';
+    in
+    ''
+      if ! zfs list -H -o name ${lib.escapeShellArg ds.name} >/dev/null 2>&1; then
+        echo "Creating declarative ZFS dataset ${ds.name} -> ${ds.mountpoint}"
+        zfs create -p ${lib.escapeShellArg ds.name}
+      fi
+      ${propLines}
+      if [ "$(zfs get -H -o value mounted ${lib.escapeShellArg ds.name})" != "yes" ]; then
+        zfs mount ${lib.escapeShellArg ds.name}
+      fi
+      ${ownerLines}${modeLines}${aclLines}
+    '';
+
+  ensureDatasets = pkgs.writeShellApplication {
+    name = "nas-ensure-datasets";
+    runtimeInputs = with pkgs; [
+      acl
+      coreutils
+      zfs
+    ];
+    text = ''
+      set -euo pipefail
+
+      if ! zpool list -H -o name ${lib.escapeShellArg pool} >/dev/null 2>&1; then
+        echo "ZFS pool '${pool}' is not imported; leaving boot-disk mountpoints untouched."
+        exit 0
+      fi
+
+      ${rootPropCmds}
+      ${lib.concatMapStringsSep "\n" datasetCmd st.datasets}
+      echo "Declarative ZFS dataset layout for pool '${pool}' verified."
+    '';
+  };
 in
 {
+  environment.systemPackages = [ ensureDatasets ];
+
+  # Cap ZFS ARC at 32 GiB on the 125 GiB Supermicro (leaves ~93 GiB for PG 18
+  # shared_buffers + K3s workloads). Overridable via lib.mkDefault for test VMs.
+  boot.kernelParams = lib.mkDefault [ "zfs.zfs_arc_max=34359738368" ];
+
   services.zfs.autoScrub = {
     enable = true;
     interval = "monthly";
-    pools = [ site.storage.poolName ];
+    pools = [ pool ];
   };
 
   services.zfs.trim.enable = true;
 
-  # Automatic ZFS snapshots. High-churn telemetry datasets (e.g. VictoriaMetrics,
-  # Loki, Postgres WAL) should set `com.sun:auto-snapshot=false` on the dataset
-  # to prevent silent snapshot space growth.
+  # Automatic ZFS snapshots. High-churn datasets (apps/postgres and
+  # apps/apps/ahara-observability) declaratively set com.sun:auto-snapshot=false
+  # in topology.json so snapshots never bloat WAL or telemetry blocks.
   services.zfs.autoSnapshot = {
     enable = true;
     flags = "-k -p --utc";
@@ -35,9 +112,30 @@ in
     notifications.systembus-notify.enable = false;
   };
 
-  # Ensure mountpoint stubs exist cleanly (empty directories only).
+  systemd.services.zfs-ensure-datasets = {
+    description = "Ensure declarative OpenZFS datasets, tuning properties, and share permissions";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "zfs-import-${pool}.service"
+      "zfs-mount.service"
+      "systemd-tmpfiles-setup.service"
+    ];
+    before = [
+      "postgresql-prepare-datadir.service"
+      "postgresql.service"
+      "samba-smbd.service"
+      "k3s.service"
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${ensureDatasets}/bin/nas-ensure-datasets";
+    };
+  };
+
+  # Ensure empty mountpoint stubs exist cleanly on the boot disk.
   systemd.tmpfiles.rules = [
-    "d /mnt/${site.storage.poolName} 0755 root root -"
+    "d /mnt/${pool} 0755 root root -"
     "d ${m.postgres} 0755 root root -"
     "d ${m.shares} 0755 root root -"
     "d ${m.apps} 0755 root root -"

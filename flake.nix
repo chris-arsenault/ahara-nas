@@ -50,6 +50,9 @@
           inherit pkgs self;
           diskoPackage = disko.packages.${system}.disko;
         };
+        init-apps-pool = import ./scripts/init-apps-pool.nix {
+          inherit pkgs self;
+        };
       };
 
       apps.${system} = builtins.mapAttrs (_: pkg: {

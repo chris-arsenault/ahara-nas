@@ -34,6 +34,7 @@ let
       grpc_listen_port = obs.lokiGrpcPort;
     };
     common = {
+      instance_addr = "127.0.0.1";
       path_prefix = "${obsDir}/loki";
       replication_factor = 1;
       ring.kvstore.store = "inmemory";
@@ -73,7 +74,7 @@ let
     server = {
       http_listen_address = "0.0.0.0";
       http_listen_port = obs.tempoHttpPort;
-      grpc_listen_address = "127.0.0.1";
+      grpc_listen_address = "0.0.0.0";
       grpc_listen_port = obs.tempoGrpcPort;
     };
     distributor.receivers.otlp.protocols = {

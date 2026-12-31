@@ -80,9 +80,9 @@ let
       check "influxdb2 healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.influxdbPort}/ping
       settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.victoriametricsInternalPort}/health || true
       check "victoriametrics healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.victoriametricsInternalPort}/health
-      settle 20 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.lokiInternalPort}/ready || true
+      settle 60 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.lokiInternalPort}/ready || true
       check "loki ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.lokiInternalPort}/ready
-      settle 20 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.tempoHttpPort}/ready || true
+      settle 60 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.tempoHttpPort}/ready || true
       check "tempo ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.tempoHttpPort}/ready
       settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alloyHttpPort}/-/ready || true
       check "alloy ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alloyHttpPort}/-/ready

@@ -1,5 +1,5 @@
 {
-  "_comment": "Versioned site topology for ahara-nas, reconciled against live Supermicro discovery (2026-12-30). Hardware identity (interfaceMac, hostId, adminAuthorizedKeys) lives in machine-values.json on the host.",
+  "_comment": "Versioned site topology for ahara-nas (normalized 5-pillar ZFS layout under pool 'data'). Hardware identity (interfaceMac, hostId, adminAuthorizedKeys) lives in machine-values.json on the host.",
   "hostName": "nas",
   "stateVersion": "26.05",
   "network": {
@@ -16,7 +16,7 @@
     "wireguardCidr": "10.200.0.0/24"
   },
   "storage": {
-    "poolName": "apps",
+    "poolName": "data",
     "poolOptions": {
       "ashift": 12,
       "autotrim": "on"
@@ -32,14 +32,17 @@
       "dnodesize": "auto"
     },
     "mounts": {
-      "postgres": "/mnt/apps/postgres",
-      "shares": "/mnt/apps/shares",
-      "apps": "/mnt/apps/apps"
+      "postgres": "/mnt/data/postgres",
+      "sulion": "/mnt/data/sulion",
+      "observability": "/mnt/data/observability",
+      "shares": "/mnt/data/shares",
+      "k3s": "/mnt/data/k3s",
+      "k3sPvc": "/mnt/data/k3s/pvc"
     },
     "datasets": [
       {
-        "name": "apps/postgres",
-        "mountpoint": "/mnt/apps/postgres",
+        "name": "data/postgres",
+        "mountpoint": "/mnt/data/postgres",
         "properties": {
           "recordsize": "8K",
           "compression": "lz4",
@@ -48,74 +51,10 @@
         }
       },
       {
-        "name": "apps/shares",
-        "mountpoint": "/mnt/apps/shares",
-        "properties": {
-          "recordsize": "128K",
-          "compression": "zstd",
-          "acltype": "posixacl",
-          "xattr": "sa",
-          "com.sun:auto-snapshot": "true"
-        }
-      },
-      {
-        "name": "apps/shares/public",
-        "mountpoint": "/mnt/apps/shares/public",
-        "owner": "share",
-        "group": "share",
-        "mode": "2775",
-        "defaultAcl": "u::rwx,g::rwx,o::rx",
-        "properties": {
-          "recordsize": "1M",
-          "compression": "zstd",
-          "acltype": "posixacl",
-          "xattr": "sa",
-          "com.sun:auto-snapshot": "true"
-        }
-      },
-      {
-        "name": "apps/shares/legato",
-        "mountpoint": "/mnt/apps/shares/legato",
-        "owner": "legato",
-        "group": "legato",
-        "mode": "2770",
-        "defaultAcl": "u::rwx,g::rwx,o::---",
-        "properties": {
-          "recordsize": "1M",
-          "compression": "zstd",
-          "acltype": "posixacl",
-          "xattr": "sa",
-          "com.sun:auto-snapshot": "true"
-        }
-      },
-      {
-        "name": "apps/apps",
-        "mountpoint": "/mnt/apps/apps",
-        "properties": {
-          "recordsize": "128K",
-          "compression": "zstd",
-          "acltype": "posixacl",
-          "xattr": "sa",
-          "com.sun:auto-snapshot": "true"
-        }
-      },
-      {
-        "name": "apps/apps/ahara-observability",
-        "mountpoint": "/mnt/apps/apps/ahara-observability",
-        "owner": "2401",
-        "group": "2401",
-        "mode": "0755",
-        "properties": {
-          "recordsize": "128K",
-          "compression": "lz4",
-          "com.sun:auto-snapshot": "false"
-        }
-      },
-      {
-        "name": "apps/apps/sulion-broker",
-        "mountpoint": "/mnt/apps/apps/sulion-broker",
-        "owner": "7322",
-        "group": "7322",
+        "name": "data/sulion",
+        "mountpoint": "/mnt/data/sulion",
+        "owner": "sulion-broker",
+        "group": "sulion-broker",
         "mode": "0500",
         "properties": {
           "recordsize": "128K",
@@ -124,23 +63,85 @@
         }
       },
       {
-        "name": "apps/apps/house-sensors",
-        "mountpoint": "/mnt/apps/apps/house-sensors",
-        "owner": "root",
-        "group": "root",
+        "name": "data/observability",
+        "mountpoint": "/mnt/data/observability",
+        "owner": "observability",
+        "group": "observability",
         "mode": "0755",
         "properties": {
           "recordsize": "128K",
+          "compression": "lz4",
+          "com.sun:auto-snapshot": "false"
+        }
+      },
+      {
+        "name": "data/shares",
+        "mountpoint": "/mnt/data/shares",
+        "properties": {
+          "recordsize": "1M",
           "compression": "zstd",
+          "acltype": "posixacl",
+          "xattr": "sa",
           "com.sun:auto-snapshot": "true"
         }
       },
       {
-        "name": "apps/apps/legato",
-        "mountpoint": "/mnt/apps/apps/legato",
-        "owner": "legato",
-        "group": "legato",
-        "mode": "0755",
+        "name": "data/shares/music",
+        "mountpoint": "/mnt/data/shares/music",
+        "owner": "share",
+        "group": "share",
+        "mode": "2775",
+        "defaultAcl": "u::rwx,g::rwx,o::rx",
+        "properties": {
+          "recordsize": "1M",
+          "compression": "lz4",
+          "acltype": "posixacl",
+          "xattr": "sa",
+          "com.sun:auto-snapshot": "true"
+        }
+      },
+      {
+        "name": "data/shares/installers",
+        "mountpoint": "/mnt/data/shares/installers",
+        "owner": "share",
+        "group": "share",
+        "mode": "2775",
+        "defaultAcl": "u::rwx,g::rwx,o::rx",
+        "properties": {
+          "recordsize": "1M",
+          "compression": "lz4",
+          "acltype": "posixacl",
+          "xattr": "sa",
+          "com.sun:auto-snapshot": "true"
+        }
+      },
+      {
+        "name": "data/shares/scratch",
+        "mountpoint": "/mnt/data/shares/scratch",
+        "owner": "share",
+        "group": "share",
+        "mode": "2775",
+        "defaultAcl": "u::rwx,g::rwx,o::rx",
+        "properties": {
+          "recordsize": "128K",
+          "compression": "zstd",
+          "acltype": "posixacl",
+          "xattr": "sa",
+          "com.sun:auto-snapshot": "false"
+        }
+      },
+      {
+        "name": "data/k3s",
+        "mountpoint": "/mnt/data/k3s",
+        "properties": {
+          "recordsize": "128K",
+          "compression": "lz4",
+          "com.sun:auto-snapshot": "false"
+        }
+      },
+      {
+        "name": "data/k3s/pvc",
+        "mountpoint": "/mnt/data/k3s/pvc",
         "properties": {
           "recordsize": "128K",
           "compression": "zstd",
@@ -152,28 +153,37 @@
   "postgres": {
     "majorVersion": 18,
     "port": 5432,
-    "dataDir": "/mnt/apps/postgres/18"
+    "dataDir": "/mnt/data/postgres/18"
   },
   "samba": {
     "workgroup": "WORKGROUP",
     "shares": {
-      "public": {
-        "path": "/mnt/apps/shares/public",
-        "comment": "Shared household files and media",
+      "music": {
+        "path": "/mnt/data/shares/music",
+        "comment": "Music library (read-only for media services, read-write for household)",
         "validUsers": ["share", "tsonu", "sulion", "media"],
         "writeList": ["share", "tsonu", "sulion"],
         "readOnly": true,
         "owner": "share",
         "group": "share"
       },
-      "legato": {
-        "path": "/mnt/apps/shares/legato",
-        "comment": "Legato VST, sample libraries, and Kontakt content",
-        "validUsers": ["share", "tsonu", "legato"],
-        "writeList": ["share", "tsonu", "legato"],
+      "installers": {
+        "path": "/mnt/data/shares/installers",
+        "comment": "Windows and OS installers",
+        "validUsers": ["share", "tsonu", "sulion"],
+        "writeList": ["share", "tsonu", "sulion"],
         "readOnly": false,
-        "owner": "legato",
-        "group": "legato"
+        "owner": "share",
+        "group": "share"
+      },
+      "scratch": {
+        "path": "/mnt/data/shares/scratch",
+        "comment": "Shared household scratch and temporary drop space (no snapshots)",
+        "validUsers": ["share", "tsonu", "sulion"],
+        "writeList": ["share", "tsonu", "sulion"],
+        "readOnly": false,
+        "owner": "share",
+        "group": "share"
       }
     }
   },
@@ -227,7 +237,6 @@
       "sulion",
       "ahara-observability",
       "airwave",
-      "legato",
       "house-sensors",
       "harbor",
       "vellum-and-vector",

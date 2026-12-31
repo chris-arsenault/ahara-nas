@@ -68,8 +68,10 @@ let
       check "gateway reachable" ping -c 1 -W 2 ${n.gatewayIp}
 
       check "postgres dataset mounted" mountpoint -q ${m.postgres}
+      check "sulion dataset mounted" mountpoint -q ${m.sulion}
+      check "observability dataset mounted" mountpoint -q ${m.observability}
       check "shares dataset mounted" mountpoint -q ${m.shares}
-      check "apps dataset mounted" mountpoint -q ${m.apps}
+      check "k3s dataset mounted" mountpoint -q ${m.k3s}
 
       settle 15 pg_isready -h 127.0.0.1 -p ${toString site.postgres.port} || true
       check "postgresql 18 ready" pg_isready -h 127.0.0.1 -p ${toString site.postgres.port}

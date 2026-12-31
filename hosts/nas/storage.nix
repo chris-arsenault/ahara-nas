@@ -137,7 +137,9 @@ in
   systemd.tmpfiles.rules = [
     "d /mnt/${pool} 0755 root root -"
     "d ${m.postgres} 0755 root root -"
+    "d ${m.sulion} 0755 root root -"
+    "d ${m.observability} 0755 root root -"
     "d ${m.shares} 0755 root root -"
-    "d ${m.apps} 0755 root root -"
+    "d ${m.k3s} 0755 root root -"
   ];
 }

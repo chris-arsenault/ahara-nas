@@ -162,7 +162,6 @@ if [ "$skip_smb_passwords" = false ]; then
   nixos-enter --root /mnt -c 'smbpasswd -a share'
   nixos-enter --root /mnt -c 'smbpasswd -a tsonu'
   nixos-enter --root /mnt -c 'smbpasswd -a sulion'
-  nixos-enter --root /mnt -c 'smbpasswd -a legato'
   nixos-enter --root /mnt -c 'smbpasswd -a media'
 fi
 
@@ -171,6 +170,6 @@ cat <<'EOF'
 Installed ahara-nas boot disk. Next steps:
   1. Store the matching SSH private key as `nas-ssh-key` in ahara-trust.
   2. Reboot into NixOS and connect via ahara-trust operator terminal (`manage.local.ahara.io`).
-  3. Create/import the ZFS `apps` pool and mount /mnt/apps/{postgres,shares,apps}.
+  3. Run `sudo nix run github:chris-arsenault/ahara-nas#init-data-pool -- --disks ...` to create the declarative RAID10 `data` pool and all datasets under /mnt/data.
   4. Verify `sudo nas-health-check`, then run `sudo nas-render-agent-kubeconfig` for sulion-enclave.
 EOF

@@ -50,7 +50,7 @@
           inherit pkgs self;
           diskoPackage = disko.packages.${system}.disko;
         };
-        init-apps-pool = import ./scripts/init-apps-pool.nix {
+        init-data-pool = import ./scripts/init-data-pool.nix {
           inherit pkgs self;
         };
       };

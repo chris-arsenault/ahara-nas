@@ -186,34 +186,38 @@ pkgs.testers.runNixOSTest {
         nas.succeed("nft list ruleset | grep -qF 'nas:k3s-api'")
 
     with subtest("2. missing dataset failure safety: no boot-disk init, SSH stays up"):
-        # None of /mnt/apps/{postgres,shares,apps} are mounted yet.
-        nas.fail("mountpoint -q /mnt/apps/postgres")
-        nas.fail("mountpoint -q /mnt/apps/shares")
-        nas.fail("mountpoint -q /mnt/apps/apps")
+        # None of /mnt/data/{postgres,sulion,observability,shares,k3s} are mounted yet.
+        nas.fail("mountpoint -q /mnt/data/postgres")
+        nas.fail("mountpoint -q /mnt/data/sulion")
+        nas.fail("mountpoint -q /mnt/data/observability")
+        nas.fail("mountpoint -q /mnt/data/shares")
+        nas.fail("mountpoint -q /mnt/data/k3s")
         # Dependent services MUST NOT start.
         nas.fail("systemctl is-active postgresql.service")
         nas.fail("systemctl is-active samba-smbd.service")
         nas.fail("systemctl is-active k3s.service")
         # No database cluster may have been initialized onto the boot disk.
-        nas.fail("test -e /mnt/apps/postgres/18/PG_VERSION")
+        nas.fail("test -e /mnt/data/postgres/18/PG_VERSION")
         # Recovery SSH MUST remain active.
         nas.succeed("systemctl is-active sshd.service")
 
     with subtest("3. mount datasets and bring up PG 18, Samba, Nginx, and K3s"):
         nas.succeed("""
-          mkfs.ext4 -F -L appsdata /dev/vdb
-          mkdir -p /mnt/apps-backing
-          mount -o acl /dev/vdb /mnt/apps-backing
-          mkdir -p /mnt/apps-backing/postgres /mnt/apps-backing/shares /mnt/apps-backing/apps
-          mount --bind /mnt/apps-backing/postgres /mnt/apps/postgres
-          mount --bind /mnt/apps-backing/shares /mnt/apps/shares
-          mount --bind /mnt/apps-backing/apps /mnt/apps/apps
-          mkdir -p /mnt/apps/shares/public/Music /mnt/apps/shares/legato
-          chown -R share:share /mnt/apps/shares/public
-          chmod 2775 /mnt/apps/shares/public
-          setfacl -m u:share:rwx,g:share:r-x,o::---,d:u:share:rwx,d:g:share:r-x,d:o::--- /mnt/apps/shares/public
-          chown -R legato:legato /mnt/apps/shares/legato
-          chmod 2770 /mnt/apps/shares/legato
+          mkfs.ext4 -F -L nasdata /dev/vdb
+          mkdir -p /mnt/data-backing
+          mount -o acl /dev/vdb /mnt/data-backing
+          mkdir -p /mnt/data-backing/{postgres,sulion,observability,shares,k3s,k3s-pvc}
+          mount --bind /mnt/data-backing/postgres /mnt/data/postgres
+          mount --bind /mnt/data-backing/sulion /mnt/data/sulion
+          mount --bind /mnt/data-backing/observability /mnt/data/observability
+          mount --bind /mnt/data-backing/shares /mnt/data/shares
+          mount --bind /mnt/data-backing/k3s /mnt/data/k3s
+          mkdir -p /mnt/data/k3s/pvc
+          mount --bind /mnt/data-backing/k3s-pvc /mnt/data/k3s/pvc
+          mkdir -p /mnt/data/shares/{music,installers,scratch}
+          chown -R share:share /mnt/data/shares/{music,installers,scratch}
+          chmod 2775 /mnt/data/shares/{music,installers,scratch}
+          setfacl -m u:share:rwx,g:share:r-x,o::---,d:u:share:rwx,d:g:share:r-x,d:o::--- /mnt/data/shares/music
         """)
         nas.succeed("systemctl start postgresql.service samba-smbd.service k3s.service")
         nas.wait_for_unit("postgresql.service")
@@ -249,34 +253,39 @@ pkgs.testers.runNixOSTest {
         peer.succeed("ip route replace 192.168.66.3/32 dev eth1 src 192.168.65.10")
         peer.succeed("printf 'hello-nas\\n' > /tmp/sample.txt")
         peer.succeed(
-            "smbclient //192.168.66.3/public -U share%sharepass -m SMB3 "
+            "smbclient //192.168.66.3/music -U share%sharepass -m SMB3 "
             "-c 'put /tmp/sample.txt track.txt; rename track.txt track2.txt; get track2.txt /tmp/out.txt'"
         )
         peer.succeed("grep -qxF 'hello-nas' /tmp/out.txt")
-        nas.succeed("getfattr -n user.DOSATTRIB /mnt/apps/shares/public/track2.txt")
-        # Restricted user (media) can READ track2.txt, but CANNOT write or delete!
+        nas.succeed("getfattr -n user.DOSATTRIB /mnt/data/shares/music/track2.txt")
+        # Restricted user (media) can READ track2.txt on music, but CANNOT write or delete!
         peer.succeed(
-            "smbclient //192.168.66.3/public -U media%mediapass -m SMB3 "
+            "smbclient //192.168.66.3/music -U media%mediapass -m SMB3 "
             "-c 'get track2.txt /tmp/media-read.txt'"
         )
         peer.succeed("grep -qxF 'hello-nas' /tmp/media-read.txt")
         peer.fail(
-            "smbclient //192.168.66.3/public -U media%mediapass -m SMB3 "
+            "smbclient //192.168.66.3/music -U media%mediapass -m SMB3 "
             "-c 'put /tmp/sample.txt forbidden.txt'"
+        )
+        # Restricted user (media) cannot access installers or scratch at all.
+        peer.fail(
+            "smbclient //192.168.66.3/installers -U media%mediapass -m SMB3 -c 'ls'"
         )
         # smbclient's `del` can exit 0 on NT_STATUS errors; assert both SMB
         # rejection and that the file still exists intact on disk.
         out = peer.succeed(
-            "smbclient //192.168.66.3/public -U media%mediapass -m SMB3 "
+            "smbclient //192.168.66.3/music -U media%mediapass -m SMB3 "
             "-c 'del track2.txt' 2>&1 || true"
         )
         assert "NT_STATUS_" in out, f"expected NT_STATUS rejection for media del, got: {out}"
-        nas.succeed("test -f /mnt/apps/shares/public/track2.txt")
+        nas.succeed("test -f /mnt/data/shares/music/track2.txt")
         # Guest access is refused.
-        peer.fail("smbclient //192.168.66.3/public -N -m SMB3 -c 'ls'")
+        peer.fail("smbclient //192.168.66.3/music -N -m SMB3 -c 'ls'")
+        peer.fail("smbclient //192.168.66.3/scratch -N -m SMB3 -c 'ls'")
         # Clean up with authorized user.
         peer.succeed(
-            "smbclient //192.168.66.3/public -U share%sharepass -m SMB3 -c 'del track2.txt'"
+            "smbclient //192.168.66.3/music -U share%sharepass -m SMB3 -c 'del track2.txt'"
         )
 
     with subtest("6. native Nginx *.local.ahara.io wildcard TLS"):

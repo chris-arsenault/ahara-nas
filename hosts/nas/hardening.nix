@@ -1,5 +1,5 @@
 # Access control and declarative local identities reconciled with live
-# Supermicro TrueNAS UIDs/GIDs (2026-12-30).
+# Supermicro UIDs/GIDs.
 # SSH is strictly key-only for `ops` and restricted at the firewall to the
 # ahara-trust appliance (192.168.67.2).
 { site, pkgs, ... }:
@@ -22,7 +22,7 @@
     tsonu.gid = 3001;
     observability.gid = 2401;
     sulion.gid = 7321;
-    legato.gid = 42173;
+    sulion-broker.gid = 7322;
     media.gid = 1001;
   };
 
@@ -38,7 +38,6 @@
       isNormalUser = true;
       uid = 3001;
       group = "share";
-      extraGroups = [ "legato" ];
       shell = "${pkgs.shadow}/bin/nologin";
     };
 
@@ -47,10 +46,7 @@
       isNormalUser = true;
       uid = 3003;
       group = "tsonu";
-      extraGroups = [
-        "share"
-        "legato"
-      ];
+      extraGroups = [ "share" ];
       shell = "${pkgs.shadow}/bin/nologin";
     };
 
@@ -63,7 +59,7 @@
       shell = "${pkgs.shadow}/bin/nologin";
     };
 
-    # Sulion canonical identity (matches live TrueNAS & sulion-enclave UID/GID 7321).
+    # Sulion canonical identity (matches sulion-enclave UID/GID 7321).
     sulion = {
       isSystemUser = true;
       uid = 7321;
@@ -72,11 +68,11 @@
       shell = "${pkgs.shadow}/bin/nologin";
     };
 
-    # Legato sample library identity (matches live TrueNAS UID/GID 42173).
-    legato = {
+    # Sulion secret broker identity (owns /mnt/data/sulion/master.key, UID/GID 7322).
+    sulion-broker = {
       isSystemUser = true;
-      uid = 42173;
-      group = "legato";
+      uid = 7322;
+      group = "sulion-broker";
       shell = "${pkgs.shadow}/bin/nologin";
     };
 

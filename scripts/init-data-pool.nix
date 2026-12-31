@@ -3,7 +3,7 @@
   self,
 }:
 pkgs.writeShellApplication {
-  name = "init-apps-pool";
+  name = "init-data-pool";
   runtimeInputs = with pkgs; [
     acl
     coreutils
@@ -13,6 +13,6 @@ pkgs.writeShellApplication {
   ];
   text = ''
     export NAS_TOPOLOGY_JSON=${self}/hosts/nas/topology.json
-    exec ${pkgs.bash}/bin/bash ${./init-apps-pool.sh} "$@"
+    exec ${pkgs.bash}/bin/bash ${./init-data-pool.sh} "$@"
   '';
 }

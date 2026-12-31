@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Declaratively create the Supermicro OpenZFS RAID10 data pool (`apps`) and all
+# Declaratively create the Supermicro OpenZFS RAID10 data pool (`data`) and all
 # datasets/properties defined in hosts/nas/topology.json.
 #
 # Intentionally separate from bootstrap-nas / disko.nix so OS reinstalls on the
 # boot SSD can NEVER accidentally wipe the 4 SAS data disks.
 #
 # Usage:
-#   nix run github:chris-arsenault/ahara-nas#init-apps-pool -- \
+#   nix run github:chris-arsenault/ahara-nas#init-data-pool -- \
 #     --disks /dev/disk/by-id/D1,/dev/disk/by-id/D2,/dev/disk/by-id/D3,/dev/disk/by-id/D4 \
 #     [--dry-run] [--confirm-disks D1,D2,D3,D4] [--force-destroy]
 

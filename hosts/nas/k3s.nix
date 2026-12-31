@@ -7,7 +7,8 @@
 #   - PriorityClasses protecting sulion above batch/lower-priority apps
 #   - Standard read-only ClusterRole + ServiceAccount for sulion-enclave agents
 #     (pods, pods/log, events, workloads — ZERO secrets, exec, or writes)
-#   - Mount-dependency guard on /mnt/apps/apps and ordering after PostgreSQL 18
+#   - Mount-dependency guard on /mnt/data/k3s (data-dir + PVC storage on RAID10,
+#     never on the boot SSD) and ordering after PostgreSQL 18
 {
   site,
   pkgs,
@@ -68,6 +69,8 @@ in
     role = "server";
     extraFlags = [
       "--disable=traefik"
+      "--data-dir=${site.storage.mounts.k3s}"
+      "--default-local-storage-path=${site.storage.mounts.k3sPvc}"
       "--cluster-cidr=${k.clusterCidr}"
       "--service-cidr=${k.serviceCidr}"
       "--cluster-dns=${k.clusterDns}"
@@ -224,13 +227,16 @@ in
     };
   };
 
-  # K3s starts only when the apps ZFS dataset is mounted and after native PG 18.
+  # K3s starts only when the ZFS k3s dataset is mounted and after native PG 18.
   systemd.services.k3s = {
     after = [ "postgresql.service" ];
     wants = [ "postgresql.service" ];
     unitConfig = {
-      ConditionPathIsMountPoint = site.storage.mounts.apps;
-      RequiresMountsFor = [ site.storage.mounts.apps ];
+      ConditionPathIsMountPoint = site.storage.mounts.k3s;
+      RequiresMountsFor = [
+        site.storage.mounts.k3s
+        site.storage.mounts.k3sPvc
+      ];
     };
   };
 }

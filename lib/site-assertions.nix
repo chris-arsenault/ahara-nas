@@ -201,12 +201,27 @@ let
       describe = "absolute path";
     }
     {
+      path = [ "storage" "mounts" "sulion" ];
+      check = isAbsPath;
+      describe = "absolute path";
+    }
+    {
+      path = [ "storage" "mounts" "observability" ];
+      check = isAbsPath;
+      describe = "absolute path";
+    }
+    {
       path = [ "storage" "mounts" "shares" ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "storage" "mounts" "apps" ];
+      path = [ "storage" "mounts" "k3s" ];
+      check = isAbsPath;
+      describe = "absolute path";
+    }
+    {
+      path = [ "storage" "mounts" "k3sPvc" ];
       check = isAbsPath;
       describe = "absolute path";
     }
@@ -383,10 +398,19 @@ let
           ) dsList
         )
         ++ (
-          if elem s.postgres dsMountpoints && elem s.shares dsMountpoints && elem s.apps dsMountpoints then
+          if
+            elem s.postgres dsMountpoints
+            && elem s.sulion dsMountpoints
+            && elem s.observability dsMountpoints
+            && elem s.shares dsMountpoints
+            && elem s.k3s dsMountpoints
+            && elem s.k3sPvc dsMountpoints
+          then
             [ ]
           else
-            [ "site.storage.datasets must declare mountpoints for postgres (${s.postgres}), shares (${s.shares}), and apps (${s.apps})" ]
+            [
+              "site.storage.datasets must declare mountpoints for postgres (${s.postgres}), sulion (${s.sulion}), observability (${s.observability}), shares (${s.shares}), k3s (${s.k3s}), and k3sPvc (${s.k3sPvc})"
+            ]
         );
       concatLists = builtins.concatLists;
     in

@@ -124,7 +124,7 @@ let
           mkSite {
             topology = baseTopology // {
               storage = baseTopology.storage // {
-                datasets = builtins.filter (d: d.name != "apps/postgres") baseTopology.storage.datasets;
+                datasets = builtins.filter (d: d.name != "data/postgres") baseTopology.storage.datasets;
               };
             };
           }

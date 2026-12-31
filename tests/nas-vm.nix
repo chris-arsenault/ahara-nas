@@ -119,11 +119,13 @@ pkgs.testers.runNixOSTest {
         '';
       };
 
-      # Disable ZFS pool import & smartd in VM (simulated via /dev/vdb mount).
+      # Disable ZFS pool import, smartd, and offline release polling in VM.
       services.smartd.enable = lib.mkForce false;
       services.zfs.autoScrub.enable = lib.mkForce false;
       services.zfs.autoSnapshot.enable = lib.mkForce false;
       services.zfs.trim.enable = lib.mkForce false;
+      systemd.timers.nas-update.enable = lib.mkForce false;
+      systemd.services.postgresql.serviceConfig.TimeoutStartSec = lib.mkForce "300s";
       services.postgresql.settings = {
         shared_buffers = "128MB";
         effective_cache_size = "512MB";
@@ -238,13 +240,16 @@ pkgs.testers.runNixOSTest {
           chmod 2775 /mnt/data/shares/{music,installers,scratch}
           setfacl -m u:share:rwx,g:share:r-x,o::---,d:u:share:rwx,d:g:share:r-x,d:o::--- /mnt/data/shares/music
         """)
+        # Start PostgreSQL 18 first so initdb does not contend with 10+ other
+        # services under TCG emulation on CI runners.
+        nas.succeed("systemctl start postgresql.service")
+        nas.wait_for_unit("postgresql.service")
         nas.succeed(
-            "systemctl start postgresql.service samba-smbd.service "
+            "systemctl start samba-smbd.service "
             "influxdb2.service victoriametrics.service vmagent.service vmalert.service "
             "alertmanager.service loki.service tempo.service alloy.service "
             "prometheus-postgres-exporter.service k3s.service"
         )
-        nas.wait_for_unit("postgresql.service")
         nas.wait_for_unit("samba-smbd.service")
         nas.wait_for_unit("influxdb2.service")
         nas.wait_for_unit("victoriametrics.service")

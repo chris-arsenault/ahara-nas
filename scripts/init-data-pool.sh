@@ -123,8 +123,16 @@ if zpool list -H -o name "$POOL" >/dev/null 2>&1; then
 fi
 
 for d in "${DISKS[@]}"; do
-  wipefs -a "$d" >/dev/null 2>&1 || true
+  for p in "${d}"-part*; do
+    [[ -e "$p" ]] || continue
+    zpool labelclear -f "$p" 2>/dev/null || true
+    wipefs -af "$p"
+  done
+  zpool labelclear -f "$d" 2>/dev/null || true
+  wipefs -af "$d"
+  blockdev --rereadpt "$d"
 done
+udevadm settle
 
 echo "Creating RAID10 pool '${POOL}'..."
 "${ZPOOL_ARGS[@]}"

@@ -8,6 +8,7 @@ pkgs.writeShellApplication {
     acl
     coreutils
     jq
+    systemdMinimal
     util-linux
     zfs
   ];

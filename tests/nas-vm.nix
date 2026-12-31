@@ -294,15 +294,15 @@ pkgs.testers.runNixOSTest {
         )
         peer.succeed("grep -qxF 'hello-nas' /tmp/auth-read.txt")
 
-    with subtest("6. native bare-metal observability engines + Nginx TLS"):
+    with subtest("6. native bare-metal observability engines on standard ports + Nginx TLS"):
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:18086/ping", timeout=30)
-        nas.wait_until_succeeds("curl -sf http://127.0.0.1:18428/health", timeout=30)
-        nas.wait_until_succeeds("curl -sf http://127.0.0.1:13100/ready", timeout=60)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:8428/health", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:3100/ready", timeout=60)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:3200/ready", timeout=60)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:12345/-/ready", timeout=30)
-        # Internal backend ports must NOT be exposed directly to external LAN clients.
-        peer.fail("curl -sf --connect-timeout 2 http://192.168.66.3:13100/ready")
-        peer.fail("curl -sf --connect-timeout 2 http://192.168.66.3:18428/health")
+        # Trusted clients can reach Loki (:3100) and VictoriaMetrics (:8428) directly.
+        peer.succeed("curl -sf http://192.168.66.3:3100/ready")
+        peer.succeed("curl -sf http://192.168.66.3:8428/health")
         peer.wait_until_succeeds(
             "curl -skf https://192.168.66.3/healthz | grep -qxF 'ok'",
             timeout=30,

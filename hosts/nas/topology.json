@@ -235,16 +235,16 @@
   "observability": {
     "nodeExporterPort": 9100,
     "influxdbPort": 18086,
-    "victoriametricsInternalPort": 18428,
-    "lokiInternalPort": 13100,
+    "victoriametricsPort": 8428,
+    "lokiPort": 3100,
     "lokiGrpcPort": 9095,
     "tempoHttpPort": 3200,
     "tempoGrpcPort": 9096,
     "tempoOtlpGrpcPort": 14319,
     "tempoOtlpHttpPort": 14320,
     "alloyHttpPort": 12345,
-    "alloyOtlpGrpcPort": 14317,
-    "alloyOtlpHttpPort": 14318
+    "otlpGrpcPort": 4317,
+    "otlpHttpPort": 4318
   },
   "deployment": {
     "repoUrl": "https://github.com/chris-arsenault/ahara-nas.git",

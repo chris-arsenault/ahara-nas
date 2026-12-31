@@ -1,20 +1,22 @@
-# Native bare-metal observability storage & telemetry layer (Option A):
+# Native bare-metal observability storage & telemetry layer:
 #   - InfluxDB 2 (stateful TSDB for house-sensors on :18086)
-#   - VictoriaMetrics (stateful metrics TSDB on internal :18428)
-#   - Loki (stateful log engine on internal :13100, gRPC :9095)
-#   - Tempo (stateful trace engine on internal :3200, gRPC :9096, OTLP :14319/:14320)
-#   - Single native Grafana Alloy (host systemd-journald + OTLP :14317/:14318 -> VM/Loki/Tempo)
+#   - VictoriaMetrics (stateful metrics TSDB on standard :8428)
+#   - Loki (stateful log engine on standard :3100, loopback gRPC :9095)
+#   - Tempo (stateful trace engine on standard :3200, internal gRPC :9096, OTLP :14319/:14320)
+#   - Single native Grafana Alloy (host systemd-journald + standard OTLP :4317/:4318 -> VM/Loki/Tempo)
 #   - prometheus-node-exporter (ZFS/CPU/disk/systemd metrics on :9100)
+#
+# Network access is governed by the layered firewalls (ahara-vpn + host
+# nftables) with no extra Envoy/Cognito JWT proxy layer; external AWS/LAN
+# telemetry survives K3s outages directly.
 #
 # All stateful services run as the canonical `observability:observability`
 # (2401:2401) user directly against /mnt/data/observability with ZERO
 # DynamicUser, ZERO boot-SSD StateDirectory, and strict ConditionPathIsMountPoint
 # guards so blank state can never be initialized onto the boot disk.
 #
-# Stateless app/edge components owned by ahara-observability (Grafana + custom
-# ahara-source-panel plugin + dashboards + secret-fetch, vmagent, and the
-# Cognito-JWT Envoy ingest-gateway on :3100/:4317/:4318/:8428) run in K3s and
-# talk directly to these bare-metal engines over cni0.
+# Only Grafana (+ custom ahara-source-panel plugin, dashboards, Cognito OAuth,
+# and secret-fetch) + vmagent run in K3s (owned by ahara-observability).
 {
   site,
   pkgs,
@@ -29,7 +31,7 @@ let
     auth_enabled = false;
     server = {
       http_listen_address = "0.0.0.0";
-      http_listen_port = obs.lokiInternalPort;
+      http_listen_port = obs.lokiPort;
       grpc_listen_address = "127.0.0.1";
       grpc_listen_port = obs.lokiGrpcPort;
     };
@@ -91,7 +93,7 @@ let
       path = "${obsDir}/tempo/generator/wal";
       remote_write = [
         {
-          url = "http://127.0.0.1:${toString obs.victoriametricsInternalPort}/api/v1/write";
+          url = "http://127.0.0.1:${toString obs.victoriametricsPort}/api/v1/write";
           send_exemplars = true;
         }
       ];
@@ -131,14 +133,14 @@ let
       }
     }
 
-    // Internal OTLP receiver (loopback for Envoy JWT gateway + K3s pods via cni0).
+    // Standard OTLP receiver (4317 gRPC, 4318 HTTP) for AWS/LAN/K3s producers.
     otelcol.receiver.otlp "local" {
       grpc {
-        endpoint = "0.0.0.0:${toString obs.alloyOtlpGrpcPort}"
+        endpoint = "0.0.0.0:${toString obs.otlpGrpcPort}"
       }
 
       http {
-        endpoint = "0.0.0.0:${toString obs.alloyOtlpHttpPort}"
+        endpoint = "0.0.0.0:${toString obs.otlpHttpPort}"
       }
 
       output {
@@ -178,13 +180,13 @@ let
 
     prometheus.remote_write "victoriametrics" {
       endpoint {
-        url = "http://127.0.0.1:${toString obs.victoriametricsInternalPort}/api/v1/write"
+        url = "http://127.0.0.1:${toString obs.victoriametricsPort}/api/v1/write"
       }
     }
 
     loki.write "local" {
       endpoint {
-        url                 = "http://127.0.0.1:${toString obs.lokiInternalPort}/loki/api/v1/push"
+        url                 = "http://127.0.0.1:${toString obs.lokiPort}/loki/api/v1/push"
         batch_wait          = "1s"
         batch_size          = "1MiB"
         remote_timeout      = "5s"
@@ -275,7 +277,7 @@ in
     description = "VictoriaMetrics time-series storage engine";
     serviceConfig = obsCommonService // {
       ExecStartPre = "${pkgs.coreutils}/bin/install -d -m 0750 ${obsDir}/victoriametrics";
-      ExecStart = "${pkgs.victoriametrics}/bin/victoria-metrics -storageDataPath=${obsDir}/victoriametrics -retentionPeriod=12 -httpListenAddr=0.0.0.0:${toString obs.victoriametricsInternalPort}";
+      ExecStart = "${pkgs.victoriametrics}/bin/victoria-metrics -storageDataPath=${obsDir}/victoriametrics -retentionPeriod=12 -httpListenAddr=0.0.0.0:${toString obs.victoriametricsPort}";
     };
   };
 

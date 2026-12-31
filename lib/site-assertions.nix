@@ -316,12 +316,12 @@ let
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "victoriametricsInternalPort" ];
+      path = [ "observability" "victoriametricsPort" ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "lokiInternalPort" ];
+      path = [ "observability" "lokiPort" ];
       check = isPort;
       describe = "port 1-65535";
     }

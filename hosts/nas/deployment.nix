@@ -15,7 +15,10 @@
 let
   d = site.deployment;
   n = site.network;
-  m = site.storage.mounts;
+
+  datasetMountChecks = lib.concatMapStringsSep "\n" (
+    ds: ''check "${ds.name} mounted" mountpoint -q ${lib.escapeShellArg ds.mountpoint}''
+  ) site.storage.datasets;
 
   healthCheck = pkgs.writeShellApplication {
     name = "nas-health-check";
@@ -67,11 +70,7 @@ let
       check "nftables firewall loaded" bash -c "nft list ruleset | grep -q 'nas:ssh-admin'"
       check "gateway reachable" ping -c 1 -W 2 ${n.gatewayIp}
 
-      check "postgres dataset mounted" mountpoint -q ${m.postgres}
-      check "sulion dataset mounted" mountpoint -q ${m.sulion}
-      check "observability dataset mounted" mountpoint -q ${m.observability}
-      check "shares dataset mounted" mountpoint -q ${m.shares}
-      check "k3s dataset mounted" mountpoint -q ${m.k3s}
+      ${datasetMountChecks}
 
       settle 15 pg_isready -h 127.0.0.1 -p ${toString site.postgres.port} || true
       check "postgresql 18 ready" pg_isready -h 127.0.0.1 -p ${toString site.postgres.port}
@@ -82,7 +81,7 @@ let
         check "nginx TLS healthy" curl -skf --connect-timeout 3 https://127.0.0.1/healthz
       fi
 
-      settle 30 env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz || true
+      settle 120 env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz || true
       check "k3s apiserver ready" env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz
 
       if [ "$fail" -eq 0 ]; then

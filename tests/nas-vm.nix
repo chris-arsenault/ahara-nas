@@ -206,15 +206,19 @@ pkgs.testers.runNixOSTest {
           mkfs.ext4 -F -L nasdata /dev/vdb
           mkdir -p /mnt/data-backing
           mount -o acl /dev/vdb /mnt/data-backing
-          mkdir -p /mnt/data-backing/{postgres,sulion,observability,shares,k3s,k3s-pvc}
+          mkdir -p /mnt/data-backing/{postgres,sulion,observability,shares,shares-music,shares-installers,shares-scratch,k3s,k3s-pvc}
+          mkdir -p /mnt/data/{postgres,sulion,observability,shares,k3s}
           mount --bind /mnt/data-backing/postgres /mnt/data/postgres
           mount --bind /mnt/data-backing/sulion /mnt/data/sulion
           mount --bind /mnt/data-backing/observability /mnt/data/observability
           mount --bind /mnt/data-backing/shares /mnt/data/shares
+          mkdir -p /mnt/data/shares/{music,installers,scratch}
+          mount --bind /mnt/data-backing/shares-music /mnt/data/shares/music
+          mount --bind /mnt/data-backing/shares-installers /mnt/data/shares/installers
+          mount --bind /mnt/data-backing/shares-scratch /mnt/data/shares/scratch
           mount --bind /mnt/data-backing/k3s /mnt/data/k3s
           mkdir -p /mnt/data/k3s/pvc
           mount --bind /mnt/data-backing/k3s-pvc /mnt/data/k3s/pvc
-          mkdir -p /mnt/data/shares/{music,installers,scratch}
           chown -R share:share /mnt/data/shares/{music,installers,scratch}
           chmod 2775 /mnt/data/shares/{music,installers,scratch}
           setfacl -m u:share:rwx,g:share:r-x,o::---,d:u:share:rwx,d:g:share:r-x,d:o::--- /mnt/data/shares/music

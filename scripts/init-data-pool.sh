@@ -76,7 +76,7 @@ declare -a ZPOOL_ARGS=(
   zpool create -f
   -o "ashift=${ASHIFT}"
   -o "autotrim=${AUTOTRIM}"
-  -m "/mnt/${POOL}"
+  -m none
 )
 
 while IFS=$'\t' read -r k v; do
@@ -91,7 +91,7 @@ ZPOOL_ARGS+=(
 )
 
 echo "=== Declarative ZFS RAID10 Plan (from topology.json) ==="
-echo "Pool     : ${POOL} (mountpoint /mnt/${POOL})"
+echo "Pool     : ${POOL} (mountpoint=none; child datasets mounted under /mnt/${POOL}/*)"
 echo "Mirror 0 : ${DISKS[0]} + ${DISKS[1]}"
 echo "Mirror 1 : ${DISKS[2]} + ${DISKS[3]}"
 echo "Command  : ${ZPOOL_ARGS[*]}"
@@ -122,35 +122,22 @@ if zpool list -H -o name "$POOL" >/dev/null 2>&1; then
   zpool destroy "$POOL"
 fi
 
-wipe_disks() {
-  udevadm settle
-  for d in "${DISKS[@]}"; do
-    for p in "${d}"-part*; do
-      [[ -e "$p" ]] || continue
-      zpool labelclear -f "$p" 2>/dev/null || true
-      wipefs --lock=yes -af "$p"
-    done
-    zpool labelclear -f "$d" 2>/dev/null || true
-    wipefs --lock=yes -af "$d"
-    udevadm settle
-    partx -d "$d" 2>/dev/null || true
+udevadm settle
+for d in "${DISKS[@]}"; do
+  for p in "${d}"-part*; do
+    [[ -e "$p" ]] || continue
+    zpool labelclear -f "$p" 2>/dev/null || true
+    wipefs --lock=yes -af "$p"
   done
+  zpool labelclear -f "$d" 2>/dev/null || true
+  wipefs --lock=yes -af "$d"
   udevadm settle
-}
-
-create_ok=false
-for attempt in 1 2 3; do
-  wipe_disks
-  echo "Creating RAID10 pool '${POOL}' (attempt ${attempt}/3)..."
-  if "${ZPOOL_ARGS[@]}"; then
-    create_ok=true
-    break
-  fi
-  echo "zpool create failed on attempt ${attempt}; settling udev before retry..." >&2
-  udevadm settle
-  sleep 2
+  partx -d "$d" 2>/dev/null || true
 done
-[[ "$create_ok" == "true" ]] || die "failed to create ZFS pool '${POOL}' after 3 attempts"
+udevadm settle
+
+echo "Creating RAID10 pool '${POOL}'..."
+"${ZPOOL_ARGS[@]}"
 
 if command -v nas-ensure-datasets >/dev/null 2>&1; then
   echo "Applying declarative dataset layout via nas-ensure-datasets..."

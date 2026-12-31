@@ -58,8 +58,8 @@ in
     };
 
     # Strict scram-sha-256 over TCP, scoped to loopback, K3s pods, devbox, and
-    # AWS VPC Lambdas (db-migrate-truenas & ci-ingest). Zero trust over TCP.
-    authentication = ''
+    # AWS VPC Lambdas (db-migrate-truenas & ci-ingest). Zero trust or md5 fallback.
+    authentication = lib.mkForce ''
       local all postgres peer
       local all ahara    scram-sha-256
       host  all all 127.0.0.1/32        scram-sha-256
@@ -74,10 +74,13 @@ in
   # ExecStartPre runs, while we must never create it on an unmounted boot disk.
   systemd.services.postgresql-prepare-datadir = {
     description = "Ensure PostgreSQL 18 dataDir exists on the mounted dataset";
+    after = [
+      "zfs-mount.service"
+      "zfs-ensure-datasets.service"
+    ];
     before = [ "postgresql.service" ];
     unitConfig = {
       ConditionPathIsMountPoint = site.storage.mounts.postgres;
-      RequiresMountsFor = [ site.storage.mounts.postgres ];
     };
     serviceConfig = {
       Type = "oneshot";
@@ -86,14 +89,17 @@ in
     };
   };
 
-  # Guard postgresql so initdb never runs against an unmounted stub directory
-  # on the boot disk.
+  # Guard postgresql so initdb never runs against an unmounted directory on the
+  # boot disk, and order explicitly after ZFS mount + dataset convergence.
   systemd.services.postgresql = {
-    after = [ "postgresql-prepare-datadir.service" ];
+    after = [
+      "zfs-mount.service"
+      "zfs-ensure-datasets.service"
+      "postgresql-prepare-datadir.service"
+    ];
     wants = [ "postgresql-prepare-datadir.service" ];
     unitConfig = {
       ConditionPathIsMountPoint = site.storage.mounts.postgres;
-      RequiresMountsFor = [ site.storage.mounts.postgres ];
     };
   };
 }

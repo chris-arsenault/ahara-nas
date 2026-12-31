@@ -227,15 +227,22 @@ in
     };
   };
 
-  # K3s starts only when the ZFS k3s dataset is mounted and after native PG 18.
+  # K3s starts only when every dataset it and its pods mount is mounted, and
+  # after ZFS convergence and native PG 18.
   systemd.services.k3s = {
-    after = [ "postgresql.service" ];
+    after = [
+      "zfs-mount.service"
+      "zfs-ensure-datasets.service"
+      "postgresql.service"
+    ];
     wants = [ "postgresql.service" ];
     unitConfig = {
-      ConditionPathIsMountPoint = site.storage.mounts.k3s;
-      RequiresMountsFor = [
+      ConditionPathIsMountPoint = [
         site.storage.mounts.k3s
         site.storage.mounts.k3sPvc
+        site.storage.mounts.sulion
+        site.storage.mounts.observability
+        site.samba.shares.music.path
       ];
     };
   };

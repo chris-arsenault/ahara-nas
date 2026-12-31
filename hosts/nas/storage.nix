@@ -1,12 +1,17 @@
-# Declarative OpenZFS pool hygiene, dataset layout/tuning, SMART health
-# monitoring, and mountpoint stubs.
+# Declarative OpenZFS pool hygiene, dataset layout/tuning, and SMART health
+# monitoring.
 #
-# Safety invariant:
+# Safety invariants:
+#   - No systemd.tmpfiles.rules stubs under /mnt/data: ZFS owns its own
+#     mountpoints, so tmpfiles never collides with zpool/zfs-mount or resets
+#     dataset ownership/modes on NixOS activations.
 #   - zfs-ensure-datasets.service runs ONLY when the ZFS pool is actually
 #     imported (`zpool list -H -o name <pool>`). If the pool is absent or
-#     unimported, it exits cleanly without touching the boot disk, so
-#     ConditionPathIsMountPoint on postgresql, samba-smbd, and k3s still
-#     prevents blank state from ever being initialized on the boot SSD.
+#     unimported, it exits cleanly without touching the boot disk, and
+#     ConditionPathIsMountPoint on postgresql, samba-smbd, and k3s evaluates
+#     to false (even when mountpoint directories do not exist).
+#   - Every `zfs set` checks the current property value first so re-runs on a
+#     live system never trigger unnecessary remounts or busy errors.
 {
   site,
   lib,
@@ -15,12 +20,11 @@
 }:
 let
   st = site.storage;
-  m = st.mounts;
   pool = st.poolName;
 
   setPropCmd =
     dataset: key: val:
-    ''zfs set ${lib.escapeShellArg "${key}=${toString val}"} ${lib.escapeShellArg dataset}'';
+    ''set_prop ${lib.escapeShellArg dataset} ${lib.escapeShellArg key} ${lib.escapeShellArg (toString val)}'';
 
   rootPropCmds = lib.concatStringsSep "\n" (
     lib.mapAttrsToList (k: v: setPropCmd pool k v) st.rootProperties
@@ -54,6 +58,7 @@ let
       if [ "$(zfs get -H -o value mounted ${lib.escapeShellArg ds.name})" != "yes" ]; then
         zfs mount ${lib.escapeShellArg ds.name}
       fi
+      mountpoint -q ${lib.escapeShellArg ds.mountpoint}
       ${ownerLines}${modeLines}${aclLines}
     '';
 
@@ -62,15 +67,25 @@ let
     runtimeInputs = with pkgs; [
       acl
       coreutils
+      util-linux
       zfs
     ];
     text = ''
       set -euo pipefail
 
       if ! zpool list -H -o name ${lib.escapeShellArg pool} >/dev/null 2>&1; then
-        echo "ZFS pool '${pool}' is not imported; leaving boot-disk mountpoints untouched."
+        echo "ZFS pool '${pool}' is not imported; leaving boot disk untouched."
         exit 0
       fi
+
+      set_prop() {
+        local ds="$1" key="$2" val="$3"
+        local cur
+        cur="$(zfs get -H -o value "$key" "$ds")"
+        if [ "$cur" != "$val" ]; then
+          zfs set "''${key}=''${val}" "$ds"
+        fi
+      }
 
       ${rootPropCmds}
       ${lib.concatMapStringsSep "\n" datasetCmd st.datasets}
@@ -93,9 +108,9 @@ in
 
   services.zfs.trim.enable = true;
 
-  # Automatic ZFS snapshots. High-churn datasets (apps/postgres and
-  # apps/apps/ahara-observability) declaratively set com.sun:auto-snapshot=false
-  # in topology.json so snapshots never bloat WAL or telemetry blocks.
+  # Automatic ZFS snapshots. High-churn datasets (data/postgres,
+  # data/observability, data/shares/scratch, data/k3s) declaratively set
+  # com.sun:auto-snapshot=false in topology.json.
   services.zfs.autoSnapshot = {
     enable = true;
     flags = "-k -p --utc";
@@ -118,7 +133,6 @@ in
     after = [
       "zfs-import-${pool}.service"
       "zfs-mount.service"
-      "systemd-tmpfiles-setup.service"
     ];
     before = [
       "postgresql-prepare-datadir.service"
@@ -132,14 +146,4 @@ in
       ExecStart = "${ensureDatasets}/bin/nas-ensure-datasets";
     };
   };
-
-  # Ensure empty mountpoint stubs exist cleanly on the boot disk.
-  systemd.tmpfiles.rules = [
-    "d /mnt/${pool} 0755 root root -"
-    "d ${m.postgres} 0755 root root -"
-    "d ${m.sulion} 0755 root root -"
-    "d ${m.observability} 0755 root root -"
-    "d ${m.shares} 0755 root root -"
-    "d ${m.k3s} 0755 root root -"
-  ];
 }

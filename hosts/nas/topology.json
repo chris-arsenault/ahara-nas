@@ -22,11 +22,9 @@
       "autotrim": "on"
     },
     "rootCreateProperties": {
-      "normalization": "formD",
-      "canmount": "off"
+      "normalization": "formD"
     },
     "rootProperties": {
-      "canmount": "off",
       "compression": "zstd",
       "atime": "off",
       "xattr": "sa",

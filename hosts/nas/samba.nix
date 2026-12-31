@@ -81,9 +81,18 @@ in
     // builtins.mapAttrs mkShare site.samba.shares;
   };
 
-  # Refuse to start smbd if the shares dataset is not mounted.
-  systemd.services.samba-smbd.unitConfig = {
-    ConditionPathIsMountPoint = site.storage.mounts.shares;
-    RequiresMountsFor = [ site.storage.mounts.shares ];
+  # Refuse to start smbd unless the shares parent and every share dataset are
+  # mounted, and order explicitly after ZFS mount + dataset convergence.
+  systemd.services.samba-smbd = {
+    after = [
+      "zfs-mount.service"
+      "zfs-ensure-datasets.service"
+    ];
+    unitConfig = {
+      ConditionPathIsMountPoint = [
+        site.storage.mounts.shares
+      ]
+      ++ map (sh: sh.path) (builtins.attrValues site.samba.shares);
+    };
   };
 }

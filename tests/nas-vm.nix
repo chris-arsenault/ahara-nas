@@ -18,12 +18,12 @@
 { pkgs }:
 let
   sitelib = import ../lib/site-assertions.nix;
-  baseTopology = removeAttrs (builtins.fromJSON (
-    builtins.readFile ../hosts/nas/topology.json
-  )) [ "_comment" ];
-  baseMachine = removeAttrs (builtins.fromJSON (
-    builtins.readFile ../hosts/nas/machine-values.json
-  )) [ "_comment" ];
+  baseTopology = removeAttrs (builtins.fromJSON (builtins.readFile ../hosts/nas/topology.json)) [
+    "_comment"
+  ];
+  baseMachine = removeAttrs (builtins.fromJSON (builtins.readFile ../hosts/nas/machine-values.json)) [
+    "_comment"
+  ];
 
   testMachine = baseMachine // {
     interfaceMac = "52:54:00:12:01:01";
@@ -59,6 +59,8 @@ pkgs.testers.runNixOSTest {
         ../hosts/nas/postgres.nix
         ../hosts/nas/k3s.nix
         ../hosts/nas/observability.nix
+        ../hosts/nas/backup.nix
+        ../hosts/nas/console-api.nix
         ../hosts/nas/deployment.nix
       ];
 
@@ -87,9 +89,9 @@ pkgs.testers.runNixOSTest {
         "C /var/lib/ahara-nas/machine-values.json 0644 root root - ${machineStore}"
       ];
 
-      # Stand-in for ahara-trust distributed wildcard certificate.
+      # Stand-in for ahara-trust distributed wildcard certificate + private CA.
       systemd.services.test-certificate = {
-        description = "Supply wildcard TLS certificate normally fetched from ahara-trust";
+        description = "Supply wildcard TLS certificate and private CA normally fetched from ahara-trust";
         wantedBy = [ "multi-user.target" ];
         before = [ "nginx.service" ];
         serviceConfig = {
@@ -101,7 +103,7 @@ pkgs.testers.runNixOSTest {
           pkgs.openssl
         ];
         script = ''
-          mkdir -p "$(dirname ${testSite.tls.certificate})"
+          mkdir -p "$(dirname ${testSite.tls.certificate})" "${testSite.identity.dir}"
           openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
             -subj "/CN=*.${testSite.tls.internalDomain}" \
             -addext "subjectAltName=DNS:*.${testSite.tls.internalDomain},IP:${testSite.network.address}" \
@@ -109,6 +111,11 @@ pkgs.testers.runNixOSTest {
           chown root:nginx ${testSite.tls.certificateKey}
           chmod 640 ${testSite.tls.certificateKey}
           chmod 644 ${testSite.tls.certificate}
+          # Stand-in private CA for mTLS console-api (:8440).
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -subj "/CN=ahara-test-ca" \
+            -keyout ${testSite.identity.dir}/test-ca.key -out ${testSite.identity.authority}
+          chmod 644 ${testSite.identity.authority}
         '';
       };
 
@@ -233,13 +240,19 @@ pkgs.testers.runNixOSTest {
         """)
         nas.succeed(
             "systemctl start postgresql.service samba-smbd.service "
-            "influxdb2.service victoriametrics.service loki.service tempo.service "
-            "alloy.service k3s.service"
+            "influxdb2.service victoriametrics.service vmagent.service vmalert.service "
+            "alertmanager.service loki.service tempo.service alloy.service "
+            "prometheus-postgres-exporter.service k3s.service"
         )
         nas.wait_for_unit("postgresql.service")
         nas.wait_for_unit("samba-smbd.service")
         nas.wait_for_unit("influxdb2.service")
         nas.wait_for_unit("victoriametrics.service")
+        nas.wait_for_unit("vmagent.service")
+        nas.wait_for_unit("vmalert.service")
+        nas.wait_for_unit("alertmanager.service")
+        nas.wait_for_unit("nas-alert-ses-bridge.service")
+        nas.wait_for_unit("nas-console-api.service")
         nas.wait_for_unit("loki.service")
         nas.wait_for_unit("tempo.service")
         nas.wait_for_unit("alloy.service")
@@ -297,6 +310,12 @@ pkgs.testers.runNixOSTest {
     with subtest("6. native bare-metal observability engines on standard ports + Nginx TLS"):
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:18086/ping", timeout=30)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:8428/health", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:8429/health", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:8880/health", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9093/-/healthy", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9094/healthz", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9702/api/health | grep -q '\"ok\": true'", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9702/api/overview | grep -q 'boot_disk'", timeout=30)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:3100/ready", timeout=60)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:3200/ready", timeout=60)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:12345/-/ready", timeout=30)

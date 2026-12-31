@@ -18,10 +18,11 @@ in
   services.postgresql = {
     enable = true;
     package = pkgs.postgresql_18;
-    extensions = ps: with ps; [
-      pgvector
-      postgis
-    ];
+    extensions =
+      ps: with ps; [
+        pgvector
+        postgis
+      ];
     dataDir = pg.dataDir;
     initdbArgs = [
       "--encoding=UTF8"

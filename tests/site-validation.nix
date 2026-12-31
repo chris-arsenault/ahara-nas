@@ -2,12 +2,12 @@
 { pkgs }:
 let
   sitelib = import ../lib/site-assertions.nix;
-  baseTopology = removeAttrs (builtins.fromJSON (
-    builtins.readFile ../hosts/nas/topology.json
-  )) [ "_comment" ];
-  baseMachine = removeAttrs (builtins.fromJSON (
-    builtins.readFile ../hosts/nas/machine-values.json
-  )) [ "_comment" ];
+  baseTopology = removeAttrs (builtins.fromJSON (builtins.readFile ../hosts/nas/topology.json)) [
+    "_comment"
+  ];
+  baseMachine = removeAttrs (builtins.fromJSON (builtins.readFile ../hosts/nas/machine-values.json)) [
+    "_comment"
+  ];
 
   mkSite =
     {
@@ -18,9 +18,7 @@ let
       inherit topology machineValues;
     };
 
-  hasErr =
-    substr: errs:
-    builtins.any (e: builtins.match ".*${substr}.*" e != null) errs;
+  hasErr = substr: errs: builtins.any (e: builtins.match ".*${substr}.*" e != null) errs;
 
   cases = [
     {
@@ -30,105 +28,91 @@ let
     {
       name = "default k3s CIDR 10.42.0.0/16 colliding with AWS VPC 10.42.20.0/23 is rejected";
       ok = hasErr "clusterCidr must not overlap" (
-        sitelib.validateSite (
-          mkSite {
-            topology = baseTopology // {
-              k3s = baseTopology.k3s // {
-                clusterCidr = "10.42.0.0/16";
-              };
+        sitelib.validateSite (mkSite {
+          topology = baseTopology // {
+            k3s = baseTopology.k3s // {
+              clusterCidr = "10.42.0.0/16";
             };
-          }
-        )
+          };
+        })
       );
     }
     {
       name = "overlapping k3s clusterCidr and serviceCidr is rejected";
       ok = hasErr "must not overlap" (
-        sitelib.validateSite (
-          mkSite {
-            topology = baseTopology // {
-              k3s = baseTopology.k3s // {
-                serviceCidr = "10.244.128.0/17";
-                clusterDns = "10.244.128.10";
-              };
+        sitelib.validateSite (mkSite {
+          topology = baseTopology // {
+            k3s = baseTopology.k3s // {
+              serviceCidr = "10.244.128.0/17";
+              clusterDns = "10.244.128.10";
             };
-          }
-        )
+          };
+        })
       );
     }
     {
       name = "invalid observability influxdbPort is rejected";
       ok = hasErr "influxdbPort" (
-        sitelib.validateSite (
-          mkSite {
-            topology = baseTopology // {
-              observability = baseTopology.observability // {
-                influxdbPort = 99999;
-              };
+        sitelib.validateSite (mkSite {
+          topology = baseTopology // {
+            observability = baseTopology.observability // {
+              influxdbPort = 99999;
             };
-          }
-        )
+          };
+        })
       );
     }
     {
       name = "invalid ZFS hostId is rejected";
       ok = hasErr "hostId" (
-        sitelib.validateSite (
-          mkSite {
-            machineValues = baseMachine // {
-              hostId = "not-hex!";
-            };
-          }
-        )
+        sitelib.validateSite (mkSite {
+          machineValues = baseMachine // {
+            hostId = "not-hex!";
+          };
+        })
       );
     }
     {
       name = "postgres dataDir outside postgres mountpoint is rejected";
       ok = hasErr "postgres.dataDir must live under" (
-        sitelib.validateSite (
-          mkSite {
-            topology = baseTopology // {
-              postgres = baseTopology.postgres // {
-                dataDir = "/var/lib/postgresql/18";
-              };
+        sitelib.validateSite (mkSite {
+          topology = baseTopology // {
+            postgres = baseTopology.postgres // {
+              dataDir = "/var/lib/postgresql/18";
             };
-          }
-        )
+          };
+        })
       );
     }
     {
       name = "samba share outside shares mountpoint is rejected";
       ok = hasErr "must live under storage.mounts.shares" (
-        sitelib.validateSite (
-          mkSite {
-            topology = baseTopology // {
-              samba = baseTopology.samba // {
-                shares = baseTopology.samba.shares // {
-                  rogue = {
-                    path = "/etc";
-                    comment = "bad";
-                    validUsers = [ "chris" ];
-                    readOnly = true;
-                  };
+        sitelib.validateSite (mkSite {
+          topology = baseTopology // {
+            samba = baseTopology.samba // {
+              shares = baseTopology.samba.shares // {
+                rogue = {
+                  path = "/etc";
+                  comment = "bad";
+                  validUsers = [ "chris" ];
+                  readOnly = true;
                 };
               };
             };
-          }
-        )
+          };
+        })
       );
     }
     {
       name = "missing declarative postgres dataset is rejected";
       ok = hasErr "must declare mountpoints for postgres" (
-        sitelib.validateSite (
-          mkSite {
-            topology = baseTopology // {
-              storage = baseTopology.storage // {
-                datasets = builtins.filter (d: d.name != "data/postgres") baseTopology.storage.datasets;
-              };
+        sitelib.validateSite (mkSite {
+          topology = baseTopology // {
+            storage = baseTopology.storage // {
+              datasets = builtins.filter (d: d.name != "data/postgres") baseTopology.storage.datasets;
             };
-          }
-        )
+          };
+        })
       );
     }
   ];

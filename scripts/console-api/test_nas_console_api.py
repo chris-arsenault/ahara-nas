@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Unit tests for nas_console_api.py (parsers, input validation, audit trail)."""
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+import nas_console_api as api
+
+
+SAMPLE_ZPOOL_STATUS = """
+  pool: data
+ state: ONLINE
+  scan: scrub repaired 0B in 00:14:22 with 0 errors on Sun Dec 20 02:14:22 2026
+config:
+
+	NAME                                             STATE     READ WRITE CKSUM
+	data                                             ONLINE       0     0     0
+	  mirror-0                                       ONLINE       0     0     0
+	    ata-SAMSUNG_MZ7WD960HAGP-00003_S186NYADC03134  ONLINE     0     0     0
+	    ata-SAMSUNG_MZ7WD960HAGP-00003_S186NYADC00038  ONLINE     0     0     2
+	  mirror-1                                       ONLINE       0     0     0
+	    ata-SAMSUNG_MZ7WD960HAGP-00003_S186NYADC00086  ONLINE     0     0     0
+	    ata-SAMSUNG_MZ7WD960HAGP-00003_S186NYADC00076  ONLINE     0     0     0
+
+errors: No known data errors
+"""
+
+SAMPLE_IPMI_SDR = """
+CPU1 Temp        | 01h | ok  |  3.1 | 44 degrees C
+System Temp      | 0Ah | ok  |  7.1 | 31 degrees C
+FAN1             | 41h | ok  | 29.1 | 3200 RPM
+PW Consumption   | C0h | ok  | 19.1 | 142 Watts
+12V              | 30h | ok  |  7.1 | 12.08 Volts
+"""
+
+SAMPLE_SMART_JSON = {
+    "model_name": "SAMSUNG MZ7WD960HAGP-00003",
+    "serial_number": "S186NYADC03134",
+    "device": {"protocol": "ATA"},
+    "user_capacity": {"bytes": 960197124096},
+    "smart_status": {"passed": True},
+    "temperature": {"current": 34},
+    "power_on_time": {"hours": 18240},
+    "ata_smart_attributes": {
+        "table": [
+            {"name": "Reallocated_Sector_Ct", "value": 100, "raw": {"value": 0}},
+            {"name": "Current_Pending_Sector", "value": 100, "raw": {"value": 0}},
+            {"name": "UDMA_CRC_Error_Count", "value": 100, "raw": {"value": 1}},
+            {"name": "Wear_Leveling_Count", "value": 92, "raw": {"value": 8}},
+        ]
+    },
+    "ata_smart_self_test_log": {
+        "standard": {
+            "table": [
+                {"type": {"string": "Short offline"}, "status": {"string": "Completed without error", "passed": True}, "lifetime_hours": 18200}
+            ]
+        }
+    },
+}
+
+
+class TestParsersAndApi(unittest.TestCase):
+    def test_parse_zpool_status(self):
+        parsed = api.parse_zpool_status(SAMPLE_ZPOOL_STATUS)
+        self.assertEqual(parsed["name"], "data")
+        self.assertEqual(parsed["state"], "ONLINE")
+        self.assertIn("scrub repaired 0B", parsed["scan"])
+        self.assertEqual(len(parsed["vdevs"]), 7)
+        err_disk = [v for v in parsed["vdevs"] if "00038" in v["name"]][0]
+        self.assertEqual(err_disk["cksum_errors"], 2)
+
+    def test_parse_smartctl_disk(self):
+        disk = api.parse_smartctl_disk("/dev/sda", SAMPLE_SMART_JSON)
+        self.assertEqual(disk["model"], "SAMSUNG MZ7WD960HAGP-00003")
+        self.assertTrue(disk["smart_passed"])
+        self.assertEqual(disk["temperature_c"], 34)
+        self.assertEqual(disk["wear_pct"], 8)
+        self.assertEqual(disk["crc_errors"], 1)
+        self.assertEqual(len(disk["self_tests"]), 1)
+
+    def test_parse_ipmi_sdr(self):
+        sensors = api.parse_ipmi_sdr(SAMPLE_IPMI_SDR)
+        cats = {s["name"]: s["category"] for s in sensors}
+        self.assertEqual(cats["CPU1 Temp"], "temperature")
+        self.assertEqual(cats["FAN1"], "fan")
+        self.assertEqual(cats["PW Consumption"], "power")
+        self.assertEqual(cats["12V"], "voltage")
+        pw = [s for s in sensors if s["name"] == "PW Consumption"][0]
+        self.assertEqual(pw["value"], 142.0)
+
+    def test_http_validation_and_audit(self):
+        with tempfile.TemporaryDirectory() as td:
+            api.CONFIG["audit_log"] = os.path.join(td, "audit.jsonl")
+            server = api.ThreadingHTTPServer(("127.0.0.1", 0), api.ConsoleApiHandler)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            try:
+                # Health endpoint
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health") as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertTrue(json.loads(r.read())["ok"])
+
+                # Reject bad snapshot name
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/zfs/snapshot",
+                    data=json.dumps({"dataset": "data/shares", "name": "bad;rm -rf /"}).encode(),
+                    headers={"Content-Type": "application/json", "x-actor": "chris"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req)
+                self.assertEqual(ctx.exception.code, 400)
+
+                # Reject IPMI power without exact confirmation token
+                req2 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/ipmi/power",
+                    data=json.dumps({"action": "hard-reset", "confirm": "yes"}).encode(),
+                    headers={"Content-Type": "application/json", "x-actor": "chris"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                    urllib.request.urlopen(req2)
+                self.assertEqual(ctx2.exception.code, 400)
+
+                # Reject untriggerable systemd unit
+                req3 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/maintenance/run",
+                    data=json.dumps({"unit": "sshd.service"}).encode(),
+                    headers={"Content-Type": "application/json", "x-actor": "chris"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx3:
+                    urllib.request.urlopen(req3)
+                self.assertEqual(ctx3.exception.code, 400)
+
+                # Audit log read works
+                api.append_audit("chris", "zfs.scrub.start", "data", "ok", "started")
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/audit") as r:
+                    entries = json.loads(r.read())
+                    self.assertEqual(len(entries), 1)
+                    self.assertEqual(entries[0]["actor"], "chris")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

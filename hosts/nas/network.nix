@@ -67,6 +67,7 @@ in
     ];
     extraInputRules = ''
       ip saddr ${n.trustApplianceIp}/32 tcp dport 22 accept comment "nas:ssh-admin"
+      ip saddr ${n.trustApplianceIp}/32 tcp dport ${toString site.consoleApi.port} accept comment "nas:console-api"
       ip saddr { ${httpsClients} } tcp dport 443 accept comment "nas:https"
       ip saddr { ${lanClients} } tcp dport 445 accept comment "nas:smb"
       ip saddr { ${pgClients} } tcp dport ${toString site.postgres.port} accept comment "nas:postgres"

@@ -31,9 +31,11 @@ in
     inherit (n)
       serversLanCidr
       address
+      ipmiAddress
       gatewayIp
       dnsServers
       trustApplianceIp
+      collectorIp
       devboxIp
       homeLanCidr
       secureWifiCidr
@@ -71,5 +73,16 @@ in
   };
 
   observability = v.observability;
+  consoleApi = v.consoleApi // {
+    hostName = "${v.hostName}.${internalDomain}";
+    authority = "/var/lib/ahara-identity/authority.pem";
+  };
+  identity = {
+    dir = "/var/lib/ahara-identity";
+    certificate = "/var/lib/ahara-identity/identity.crt";
+    key = "/var/lib/ahara-identity/identity.key";
+    authority = "/var/lib/ahara-identity/authority.pem";
+  };
+  aws = v.aws;
   deployment = v.deployment;
 }

@@ -143,6 +143,76 @@ let
       ];
     };
 
+    "ahara-metrics-reader.yaml" = yaml.generate "ahara-metrics-reader.yaml" {
+      apiVersion = "v1";
+      kind = "List";
+      items = [
+        {
+          apiVersion = "v1";
+          kind = "ServiceAccount";
+          metadata = {
+            name = "nas-metrics-reader";
+            namespace = "kube-system";
+          };
+        }
+        {
+          apiVersion = "v1";
+          kind = "Secret";
+          metadata = {
+            name = "nas-metrics-reader-token";
+            namespace = "kube-system";
+            annotations."kubernetes.io/service-account.name" = "nas-metrics-reader";
+          };
+          type = "kubernetes.io/service-account-token";
+        }
+        {
+          apiVersion = "rbac.authorization.k8s.io/v1";
+          kind = "ClusterRole";
+          metadata.name = "ahara-nas-metrics-reader";
+          rules = [
+            {
+              apiGroups = [ "" ];
+              resources = [
+                "nodes"
+                "nodes/metrics"
+                "nodes/proxy"
+                "services"
+                "services/proxy"
+                "endpoints"
+                "pods"
+              ];
+              verbs = [
+                "get"
+                "list"
+                "watch"
+              ];
+            }
+            {
+              nonResourceURLs = [ "/metrics" ];
+              verbs = [ "get" ];
+            }
+          ];
+        }
+        {
+          apiVersion = "rbac.authorization.k8s.io/v1";
+          kind = "ClusterRoleBinding";
+          metadata.name = "ahara-nas-metrics-reader";
+          roleRef = {
+            apiGroup = "rbac.authorization.k8s.io";
+            kind = "ClusterRole";
+            name = "ahara-nas-metrics-reader";
+          };
+          subjects = [
+            {
+              kind = "ServiceAccount";
+              name = "nas-metrics-reader";
+              namespace = "kube-system";
+            }
+          ];
+        }
+      ];
+    };
+
     "ahara-ci-deployer.yaml" = yaml.generate "ahara-ci-deployer.yaml" {
       apiVersion = "v1";
       kind = "List";

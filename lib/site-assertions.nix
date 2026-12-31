@@ -91,249 +91,523 @@ let
 
   requiredFields = [
     {
-      path = [ "host" "name" ];
+      path = [
+        "host"
+        "name"
+      ];
       check = s: isString s && match "[a-z][a-z0-9-]*" s != null;
       describe = "lowercase hostname";
     }
     {
-      path = [ "host" "stateVersion" ];
+      path = [
+        "host"
+        "stateVersion"
+      ];
       check = s: isString s && match "[0-9]+\\.[0-9]+" s != null;
       describe = "NixOS state version";
     }
     {
-      path = [ "host" "hostId" ];
+      path = [
+        "host"
+        "hostId"
+      ];
       check = isHostId;
       describe = "8-char lowercase hex ZFS hostId";
     }
     {
-      path = [ "host" "adminAuthorizedKeys" ];
+      path = [
+        "host"
+        "adminAuthorizedKeys"
+      ];
       check = l: isList l && length l > 0 && all isSshKey l;
       describe = "non-empty list of SSH public keys";
     }
     {
-      path = [ "network" "interfaceMac" ];
+      path = [
+        "network"
+        "interfaceMac"
+      ];
       check = isMac;
       describe = "lowercase MAC address";
     }
     {
-      path = [ "network" "interfaceName" ];
+      path = [
+        "network"
+        "interfaceName"
+      ];
       check = s: isString s && stringLength s > 0;
       describe = "interface name";
     }
     {
-      path = [ "network" "serversLanCidr" ];
+      path = [
+        "network"
+        "serversLanCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "network" "address" ];
+      path = [
+        "network"
+        "address"
+      ];
       check = isIp;
       describe = "IPv4 address";
     }
     {
-      path = [ "network" "gatewayIp" ];
+      path = [
+        "network"
+        "gatewayIp"
+      ];
       check = isIp;
       describe = "IPv4 address";
     }
     {
-      path = [ "network" "dnsServers" ];
+      path = [
+        "network"
+        "dnsServers"
+      ];
       check = l: isList l && length l > 0 && all isIp l;
       describe = "non-empty list of IPv4 addresses";
     }
     {
-      path = [ "network" "trustApplianceIp" ];
+      path = [
+        "network"
+        "trustApplianceIp"
+      ];
       check = isIp;
       describe = "IPv4 address";
     }
     {
-      path = [ "network" "devboxIp" ];
+      path = [
+        "network"
+        "devboxIp"
+      ];
       check = isIp;
       describe = "IPv4 address";
     }
     {
-      path = [ "network" "homeLanCidr" ];
+      path = [
+        "network"
+        "homeLanCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "network" "secureWifiCidr" ];
+      path = [
+        "network"
+        "secureWifiCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "network" "iotLanCidr" ];
+      path = [
+        "network"
+        "iotLanCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "network" "awsVpcCidr" ];
+      path = [
+        "network"
+        "awsVpcCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "network" "wireguardCidr" ];
+      path = [
+        "network"
+        "wireguardCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "storage" "poolName" ];
+      path = [
+        "storage"
+        "poolName"
+      ];
       check = s: isString s && match "[a-zA-Z][a-zA-Z0-9_.-]*" s != null;
       describe = "ZFS pool name";
     }
     {
-      path = [ "storage" "poolOptions" "ashift" ];
+      path = [
+        "storage"
+        "poolOptions"
+        "ashift"
+      ];
       check = v: isInt v && (v == 12 || v == 13);
       describe = "ZFS ashift (12 or 13)";
     }
     {
-      path = [ "storage" "rootProperties" ];
+      path = [
+        "storage"
+        "rootProperties"
+      ];
       check = v: isAttrs v && length (builtins.attrNames v) > 0;
       describe = "non-empty ZFS root dataset property map";
     }
     {
-      path = [ "storage" "datasets" ];
+      path = [
+        "storage"
+        "datasets"
+      ];
       check = l: isList l && length l > 0 && all isAttrs l;
       describe = "non-empty list of declarative ZFS datasets";
     }
     {
-      path = [ "storage" "mounts" "postgres" ];
+      path = [
+        "storage"
+        "mounts"
+        "postgres"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "storage" "mounts" "sulion" ];
+      path = [
+        "storage"
+        "mounts"
+        "sulion"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "storage" "mounts" "observability" ];
+      path = [
+        "storage"
+        "mounts"
+        "observability"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "storage" "mounts" "shares" ];
+      path = [
+        "storage"
+        "mounts"
+        "shares"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "storage" "mounts" "k3s" ];
+      path = [
+        "storage"
+        "mounts"
+        "k3s"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "storage" "mounts" "k3sPvc" ];
+      path = [
+        "storage"
+        "mounts"
+        "k3sPvc"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "postgres" "majorVersion" ];
+      path = [
+        "postgres"
+        "majorVersion"
+      ];
       check = v: isInt v && v == 18;
       describe = "PostgreSQL major version 18";
     }
     {
-      path = [ "postgres" "port" ];
+      path = [
+        "postgres"
+        "port"
+      ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "postgres" "dataDir" ];
+      path = [
+        "postgres"
+        "dataDir"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "samba" "workgroup" ];
+      path = [
+        "samba"
+        "workgroup"
+      ];
       check = s: isString s && stringLength s > 0;
       describe = "SMB workgroup";
     }
     {
-      path = [ "samba" "shares" ];
+      path = [
+        "samba"
+        "shares"
+      ];
       check = s: isAttrs s && length (builtins.attrNames s) > 0;
       describe = "non-empty SMB share map";
     }
     {
-      path = [ "tls" "certificate" ];
+      path = [
+        "tls"
+        "certificate"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "tls" "certificateKey" ];
+      path = [
+        "tls"
+        "certificateKey"
+      ];
       check = isAbsPath;
       describe = "absolute path";
     }
     {
-      path = [ "tls" "authorityUrl" ];
+      path = [
+        "tls"
+        "authorityUrl"
+      ];
       check = s: isString s && match "https://.+" s != null;
       describe = "HTTPS URL";
     }
     {
-      path = [ "tls" "workloadId" ];
+      path = [
+        "tls"
+        "workloadId"
+      ];
       check = s: isString s && match "spiffe://.+" s != null;
       describe = "SPIFFE URI";
     }
     {
-      path = [ "k3s" "apiPort" ];
+      path = [
+        "k3s"
+        "apiPort"
+      ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "k3s" "clusterCidr" ];
+      path = [
+        "k3s"
+        "clusterCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "k3s" "serviceCidr" ];
+      path = [
+        "k3s"
+        "serviceCidr"
+      ];
       check = isCidr;
       describe = "IPv4 CIDR";
     }
     {
-      path = [ "k3s" "clusterDns" ];
+      path = [
+        "k3s"
+        "clusterDns"
+      ];
       check = isIp;
       describe = "IPv4 address";
     }
     {
-      path = [ "deployment" "repoUrl" ];
+      path = [
+        "deployment"
+        "repoUrl"
+      ];
       check = s: isString s && match "(https|git|ssh)://.*|git@.*" s != null;
       describe = "repository URL";
     }
     {
-      path = [ "deployment" "branch" ];
+      path = [
+        "deployment"
+        "branch"
+      ];
       check = s: isString s && stringLength s > 0;
       describe = "branch name";
     }
     {
-      path = [ "deployment" "pollIntervalMinutes" ];
+      path = [
+        "deployment"
+        "pollIntervalMinutes"
+      ];
       check = i: isInt i && i >= 1 && i <= 60;
       describe = "poll interval 1-60 minutes";
     }
     {
-      path = [ "observability" "nodeExporterPort" ];
+      path = [
+        "observability"
+        "nodeExporterPort"
+      ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "influxdbPort" ];
+      path = [
+        "observability"
+        "influxdbPort"
+      ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "victoriametricsPort" ];
+      path = [
+        "observability"
+        "victoriametricsPort"
+      ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "lokiPort" ];
+      path = [
+        "observability"
+        "lokiPort"
+      ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "tempoHttpPort" ];
+      path = [
+        "observability"
+        "tempoHttpPort"
+      ];
       check = isPort;
       describe = "port 1-65535";
     }
     {
-      path = [ "observability" "alloyHttpPort" ];
+      path = [
+        "observability"
+        "alloyHttpPort"
+      ];
       check = isPort;
       describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "smartctlExporterPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "ipmiExporterPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "postgresExporterPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "zfsExporterPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "vmagentPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "vmalertPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "alertmanagerPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "observability"
+        "alertSesBridgePort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "consoleApi"
+        "port"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "consoleApi"
+        "backendPort"
+      ];
+      check = isPort;
+      describe = "port 1-65535";
+    }
+    {
+      path = [
+        "consoleApi"
+        "caller"
+      ];
+      check = s: isString s && match "spiffe://.+" s != null;
+      describe = "SPIFFE URI";
+    }
+    {
+      path = [
+        "aws"
+        "region"
+      ];
+      check = s: isString s && stringLength s > 0;
+      describe = "AWS region";
+    }
+    {
+      path = [
+        "aws"
+        "backupsBucket"
+      ];
+      check = s: isString s && stringLength s > 0;
+      describe = "S3 backup bucket name";
+    }
+    {
+      path = [
+        "aws"
+        "alertFrom"
+      ];
+      check = s: isString s && match ".+@.+" s != null;
+      describe = "sender email address";
+    }
+    {
+      path = [
+        "aws"
+        "alertTo"
+      ];
+      check = s: isString s && match ".+@.+" s != null;
+      describe = "recipient email address";
     }
   ];
 
@@ -463,7 +737,9 @@ let
       if !(any (c: cidrsOverlap k.clusterCidr c) externalCidrs) then
         [ ]
       else
-        [ "site.k3s.clusterCidr must not overlap any LAN, WireGuard, or AWS VPC CIDR (note: default 10.42.0.0/16 collides with AWS VPC 10.42.20.0/23!)" ]
+        [
+          "site.k3s.clusterCidr must not overlap any LAN, WireGuard, or AWS VPC CIDR (note: default 10.42.0.0/16 collides with AWS VPC 10.42.20.0/23!)"
+        ]
     )
     ++ (
       if !(any (c: cidrsOverlap k.serviceCidr c) externalCidrs) then

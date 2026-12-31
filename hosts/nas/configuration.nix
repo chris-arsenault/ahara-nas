@@ -20,6 +20,8 @@
     ./postgres.nix
     ./k3s.nix
     ./observability.nix
+    ./backup.nix
+    ./console-api.nix
     ./deployment.nix
   ];
 
@@ -49,6 +51,7 @@
     curl
     git
     htop
+    ipmitool
     jq
     kubectl
     lsof
@@ -56,6 +59,7 @@
     rsync
     smartmontools
     sqlite
+    tmux
     zfs
   ];
 }

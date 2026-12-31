@@ -5,9 +5,11 @@
   "network": {
     "serversLanCidr": "192.168.66.0/24",
     "address": "192.168.66.3",
+    "ipmiAddress": "192.168.66.100",
     "gatewayIp": "192.168.66.1",
     "dnsServers": ["192.168.66.1"],
     "trustApplianceIp": "192.168.67.2",
+    "collectorIp": "192.168.30.2",
     "devboxIp": "192.168.66.4",
     "homeLanCidr": "192.168.65.0/24",
     "secureWifiCidr": "192.168.50.0/24",
@@ -226,8 +228,16 @@
   },
   "observability": {
     "nodeExporterPort": 9100,
+    "smartctlExporterPort": 9633,
+    "ipmiExporterPort": 9290,
+    "postgresExporterPort": 9187,
+    "zfsExporterPort": 9134,
     "influxdbPort": 18086,
     "victoriametricsPort": 8428,
+    "vmagentPort": 8429,
+    "vmalertPort": 8880,
+    "alertmanagerPort": 9093,
+    "alertSesBridgePort": 9094,
     "lokiPort": 3100,
     "lokiGrpcPort": 9095,
     "tempoHttpPort": 3200,
@@ -237,6 +247,21 @@
     "alloyHttpPort": 12345,
     "otlpGrpcPort": 4317,
     "otlpHttpPort": 4318
+  },
+  "consoleApi": {
+    "port": 8440,
+    "backendPort": 9702,
+    "caller": "spiffe://ahara/appliance/trust"
+  },
+  "aws": {
+    "region": "us-east-1",
+    "trustAnchorArn": "arn:aws:rolesanywhere:us-east-1:559098897826:trust-anchor/839bd95c-9ce8-4c11-ae3b-c44e172d74ca",
+    "profileArn": "arn:aws:rolesanywhere:us-east-1:559098897826:profile/a758258e-9df4-4197-a9f2-e7d670c5a0a0",
+    "entryRoleArn": "arn:aws:iam::559098897826:role/ahara-machines-entry",
+    "roleArn": "arn:aws:iam::559098897826:role/ahara-machine-appliance-nas",
+    "backupsBucket": "ahara-nas-backups-559098897826",
+    "alertFrom": "alerts@ahara.io",
+    "alertTo": "chris@chris-arsenault.net"
   },
   "deployment": {
     "repoUrl": "https://github.com/chris-arsenault/ahara-nas.git",

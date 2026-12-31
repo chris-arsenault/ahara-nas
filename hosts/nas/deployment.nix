@@ -80,6 +80,16 @@ let
       check "influxdb2 healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.influxdbPort}/ping
       settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.victoriametricsPort}/health || true
       check "victoriametrics healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.victoriametricsPort}/health
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.vmagentPort}/health || true
+      check "vmagent healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.vmagentPort}/health
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.vmalertPort}/health || true
+      check "vmalert healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.vmalertPort}/health
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alertmanagerPort}/-/healthy || true
+      check "alertmanager healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alertmanagerPort}/-/healthy
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alertSesBridgePort}/healthz || true
+      check "alert-ses-bridge healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.alertSesBridgePort}/healthz
+      settle 15 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.consoleApi.backendPort}/api/health || true
+      check "nas-console-api healthy" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.consoleApi.backendPort}/api/health
       settle 60 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.lokiPort}/ready || true
       check "loki ready" curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.lokiPort}/ready
       settle 60 curl -sf --connect-timeout 2 http://127.0.0.1:${toString site.observability.tempoHttpPort}/ready || true
@@ -161,15 +171,34 @@ let
         exit 0
       fi
 
+      record_status() {
+        local st="$1" sha="$2" rb="$3"
+        local ts
+        ts=$(date +%s)
+        printf '{"timestamp":%s,"status":"%s","release":"%s","rollbacks":%s}\n' \
+          "$ts" "$st" "$sha" "$rb" > "$state_dir/status.json"
+      }
+
+      rollbacks=0
+      if [ -r "$state_dir/rollbacks" ]; then
+        rollbacks=$(cat "$state_dir/rollbacks" 2>/dev/null || echo 0)
+      fi
+
       echo "activating $next"
       if ! "$next/bin/switch-to-configuration" test; then
         echo "activation failed; rolling back to $prev"
+        rollbacks=$((rollbacks + 1))
+        echo "$rollbacks" > "$state_dir/rollbacks"
+        record_status "rolled_back" "$target" "$rollbacks"
         "$prev/bin/switch-to-configuration" test
         exit 1
       fi
 
       if ! "$next/sw/bin/nas-health-check"; then
         echo "health check failed; rolling back to $prev"
+        rollbacks=$((rollbacks + 1))
+        echo "$rollbacks" > "$state_dir/rollbacks"
+        record_status "rolled_back" "$target" "$rollbacks"
         "$prev/bin/switch-to-configuration" test
         exit 1
       fi
@@ -177,6 +206,7 @@ let
       nix-env --profile /nix/var/nix/profiles/system --set "$next"
       "$next/bin/switch-to-configuration" boot
       echo "$desired" >"$state_dir/current"
+      record_status "ok" "$target" "$rollbacks"
       echo "deployed $desired"
     '';
   };

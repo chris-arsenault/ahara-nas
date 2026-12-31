@@ -1,4 +1,4 @@
-.PHONY: lint test-pg-migration validate-nix test-nix fmt-nix check
+.PHONY: lint test-pg-migration test-console-api validate-nix test-nix fmt-nix check
 
 NIXPKGS_REV := 2709090f5307336e6701fbf51eec560a40a57d48
 NIX_FLAGS := --extra-experimental-features 'nix-command flakes'
@@ -26,6 +26,9 @@ lint:
 test-pg-migration:
 	./tests/test-pg-migration.sh
 
+test-console-api:
+	python3 -m unittest discover -s scripts/console-api -v
+
 validate-nix:
 	nix $(NIX_FLAGS) flake check --no-build --print-build-logs
 	nix $(NIX_FLAGS) build .#checks.x86_64-linux.site-validation --no-link
@@ -36,4 +39,4 @@ test-nix:
 fmt-nix:
 	nix $(NIX_FLAGS) fmt
 
-check: lint validate-nix test-pg-migration
+check: lint validate-nix test-console-api test-pg-migration

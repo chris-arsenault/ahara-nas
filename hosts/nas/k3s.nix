@@ -339,17 +339,38 @@ in
     ];
   };
 
+  # Sync manifests via a dedicated oneshot unit rather than k3s ExecStartPre so
+  # updating declarative RBAC/PriorityClass YAML hot-reloads in K3s without
+  # forcing a k3s.service restart on NixOS activation.
+  systemd.services.nas-k3s-sync-manifests = {
+    description = "Sync declarative K3s platform manifests into K3s data-dir";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "zfs-mount.service"
+      "zfs-ensure-datasets.service"
+    ];
+    before = [ "k3s.service" ];
+    unitConfig.ConditionPathIsMountPoint = site.storage.mounts.k3s;
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${syncManifests}/bin/nas-k3s-sync-manifests";
+    };
+  };
+
   # K3s starts only when every dataset it and its pods mount is mounted, and
-  # after ZFS convergence and native PG 18. Manifests are linked in ExecStartPre
-  # directly under --data-dir rather than services.k3s.manifests (which hardcodes
-  # /var/lib/rancher/k3s/server/manifests via systemd-tmpfiles).
+  # after ZFS convergence, manifest sync, and native PG 18.
   systemd.services.k3s = {
     after = [
       "zfs-mount.service"
       "zfs-ensure-datasets.service"
+      "nas-k3s-sync-manifests.service"
       "postgresql.service"
     ];
-    wants = [ "postgresql.service" ];
+    wants = [
+      "nas-k3s-sync-manifests.service"
+      "postgresql.service"
+    ];
     unitConfig = {
       ConditionPathIsMountPoint = [
         site.storage.mounts.k3s
@@ -359,6 +380,5 @@ in
         site.samba.shares.music.path
       ];
     };
-    serviceConfig.ExecStartPre = "${syncManifests}/bin/nas-k3s-sync-manifests";
   };
 }

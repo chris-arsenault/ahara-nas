@@ -148,7 +148,32 @@ let
       desired="$target-$machine_hash"
       current=$(cat "$state_dir/current" 2>/dev/null || echo none)
       if [ "$desired" = "$current" ]; then
+        rm -f "$state_dir/failed"
         exit 0
+      fi
+
+      # 2-retry backoff + quarantine: allow 1 initial attempt + 2 retries
+      # (5m, then 15m backoff) per release SHA before quarantining that exact
+      # release until a new SHA lands on `release` (or an operator removes
+      # /var/lib/nas-update/failed).
+      failed_file="$state_dir/failed"
+      failed_desired=""
+      failed_attempts=0
+      failed_next_retry=0
+      if [ -r "$failed_file" ]; then
+        read -r failed_desired failed_attempts failed_next_retry < "$failed_file" || true
+      fi
+
+      now_ts=$(date +%s)
+      if [ "$failed_desired" = "$desired" ]; then
+        if [ "$failed_attempts" -ge 3 ]; then
+          echo "release $desired quarantined after $failed_attempts failed attempts; waiting for a new release (or remove $failed_file to retry)"
+          exit 0
+        fi
+        if [ "$now_ts" -lt "$failed_next_retry" ]; then
+          echo "release $desired in retry backoff (attempt $failed_attempts/3; next retry in $((failed_next_retry - now_ts))s)"
+          exit 0
+        fi
       fi
 
       echo "building release $target with machine values $machine_hash (current: $current)"
@@ -166,17 +191,18 @@ let
       prev=$(readlink -f /run/current-system)
 
       if [ "$next" = "$prev" ]; then
+        rm -f "$failed_file"
         echo "$desired" >"$state_dir/current"
         echo "system unchanged; recorded $desired"
         exit 0
       fi
 
       record_status() {
-        local st="$1" sha="$2" rb="$3"
+        local st="$1" sha="$2" rb="$3" att="$4" quar="$5"
         local ts
         ts=$(date +%s)
-        printf '{"timestamp":%s,"status":"%s","release":"%s","rollbacks":%s}\n' \
-          "$ts" "$st" "$sha" "$rb" > "$state_dir/status.json"
+        printf '{"timestamp":%s,"status":"%s","release":"%s","rollbacks":%s,"attempts":%s,"quarantined":%s}\n' \
+          "$ts" "$st" "$sha" "$rb" "$att" "$quar" > "$state_dir/status.json"
       }
 
       rollbacks=0
@@ -184,29 +210,55 @@ let
         rollbacks=$(cat "$state_dir/rollbacks" 2>/dev/null || echo 0)
       fi
 
+      record_failure() {
+        local att next_ts status quar
+        rollbacks=$((rollbacks + 1))
+        echo "$rollbacks" > "$state_dir/rollbacks"
+        if [ "$failed_desired" = "$desired" ]; then
+          att=$((failed_attempts + 1))
+        else
+          att=1
+        fi
+        if [ "$att" -eq 1 ]; then
+          next_ts=$(( $(date +%s) + 300 ))
+          status="rolled_back"
+          quar=0
+          echo "release $desired failed (attempt 1/3); backing off 5m before retry 1"
+        elif [ "$att" -eq 2 ]; then
+          next_ts=$(( $(date +%s) + 900 ))
+          status="rolled_back"
+          quar=0
+          echo "release $desired failed (attempt 2/3); backing off 15m before final retry"
+        else
+          next_ts=0
+          status="quarantined"
+          quar=1
+          echo "release $desired failed (attempt $att/3); quarantining until a new release is published"
+        fi
+        printf '%s %s %s\n' "$desired" "$att" "$next_ts" > "$failed_file"
+        record_status "$status" "$target" "$rollbacks" "$att" "$quar"
+      }
+
       echo "activating $next"
       if ! "$next/bin/switch-to-configuration" test; then
         echo "activation failed; rolling back to $prev"
-        rollbacks=$((rollbacks + 1))
-        echo "$rollbacks" > "$state_dir/rollbacks"
-        record_status "rolled_back" "$target" "$rollbacks"
+        record_failure
         "$prev/bin/switch-to-configuration" test
         exit 1
       fi
 
       if ! "$next/sw/bin/nas-health-check"; then
         echo "health check failed; rolling back to $prev"
-        rollbacks=$((rollbacks + 1))
-        echo "$rollbacks" > "$state_dir/rollbacks"
-        record_status "rolled_back" "$target" "$rollbacks"
+        record_failure
         "$prev/bin/switch-to-configuration" test
         exit 1
       fi
 
       nix-env --profile /nix/var/nix/profiles/system --set "$next"
       "$next/bin/switch-to-configuration" boot
+      rm -f "$failed_file"
       echo "$desired" >"$state_dir/current"
-      record_status "ok" "$target" "$rollbacks"
+      record_status "ok" "$target" "$rollbacks" 0 0
       echo "deployed $desired"
     '';
   };

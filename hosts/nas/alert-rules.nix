@@ -430,6 +430,20 @@ let
             };
           }
           {
+            alert = "ApplianceUpdateQuarantined";
+            expr = "nas_update_quarantined == 1";
+            "for" = "0s";
+            labels = {
+              severity = "critical";
+              component = "deployment";
+              host = "nas";
+            };
+            annotations = {
+              summary = "ahara-nas release quarantined after 3 failed attempts";
+              description = "nas-update quarantined the current release SHA after exhausting retries. Push a fix to main or inspect journalctl -u nas-update.";
+            };
+          }
+          {
             alert = "FleetApplianceDown";
             expr = ''up{job=~"gateway|trust"} == 0'';
             "for" = "5m";

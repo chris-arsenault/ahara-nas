@@ -808,8 +808,10 @@ let
             upd = json.load(f)
             lines.append(f'nas_update_rollback_total {int(upd.get("rollbacks", 0))}')
             lines.append(f'nas_update_last_timestamp_seconds {int(upd.get("timestamp", 0))}')
+            lines.append(f'nas_update_quarantined {int(upd.get("quarantined", 0))}')
     except Exception:
         lines.append("nas_update_rollback_total 0")
+        lines.append("nas_update_quarantined 0")
 
     os.makedirs(os.path.dirname(OUT_FILE), exist_ok=True)
     tmp = f"{OUT_FILE}.tmp.{os.getpid()}"
@@ -1020,7 +1022,7 @@ in
   systemd.timers.nas-textfile-metrics = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnBootSec = "30s";
+      OnActiveSec = "30s";
       OnUnitActiveSec = "60s";
       AccuracySec = "5s";
     };
@@ -1038,7 +1040,7 @@ in
   systemd.timers.nas-sync-k3s-metrics-token = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnBootSec = "1min";
+      OnActiveSec = "1min";
       OnUnitActiveSec = "5min";
     };
   };
@@ -1169,7 +1171,7 @@ in
   systemd.timers.nas-heartbeat = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnBootSec = "2min";
+      OnActiveSec = "2min";
       OnUnitActiveSec = "5min";
     };
   };

@@ -1,6 +1,6 @@
 .PHONY: lint test-pg-migration validate-nix test-nix fmt-nix check
 
-NIXPKGS_REV := f7a2e428f5d71c47a5a938a3c5ad7138bb291093
+NIXPKGS_REV := 2709090f5307336e6701fbf51eec560a40a57d48
 NIX_FLAGS := --extra-experimental-features 'nix-command flakes'
 SCRIPTS := scripts/discovery/discover-truenas.sh \
 	scripts/bootstrap-nas.sh \

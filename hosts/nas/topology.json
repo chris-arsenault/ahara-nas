@@ -157,21 +157,20 @@
   },
   "samba": {
     "workgroup": "WORKGROUP",
+    "guestAccount": "share",
     "shares": {
       "music": {
         "path": "/mnt/data/shares/music",
-        "comment": "Music library (read-only for media services, read-write for household)",
-        "validUsers": ["share", "tsonu", "sulion", "media"],
-        "writeList": ["share", "tsonu", "sulion"],
-        "readOnly": true,
+        "comment": "Music library (passwordless household SMB3; K3s media services mount read-only hostPath)",
+        "guestOk": true,
+        "readOnly": false,
         "owner": "share",
         "group": "share"
       },
       "installers": {
         "path": "/mnt/data/shares/installers",
-        "comment": "Windows and OS installers",
-        "validUsers": ["share", "tsonu", "sulion"],
-        "writeList": ["share", "tsonu", "sulion"],
+        "comment": "Windows and OS installers (passwordless guest + optional share login for fresh Win11)",
+        "guestOk": true,
         "readOnly": false,
         "owner": "share",
         "group": "share"
@@ -179,8 +178,7 @@
       "scratch": {
         "path": "/mnt/data/shares/scratch",
         "comment": "Shared household scratch and temporary drop space (no snapshots)",
-        "validUsers": ["share", "tsonu", "sulion"],
-        "writeList": ["share", "tsonu", "sulion"],
+        "guestOk": true,
         "readOnly": false,
         "owner": "share",
         "group": "share"

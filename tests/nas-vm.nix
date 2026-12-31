@@ -246,47 +246,32 @@ pkgs.testers.runNixOSTest {
             "SQL"
         )
 
-    with subtest("5. SMB3 Samba authorized rw vs. restricted ro, ACLs, DOS xattrs"):
+    with subtest("5. SMB3 Samba passwordless guest + optional share login, ACLs, DOS xattrs"):
         nas.succeed("(printf 'sharepass\\nsharepass\\n') | smbpasswd -s -a share")
-        nas.succeed("(printf 'mediapass\\nmediapass\\n') | smbpasswd -s -a media")
-        # Authorized user (share) from home LAN (192.168.65.10) can create, rename, read, delete.
+        # Passwordless guest from home LAN (192.168.65.10) can create, rename, read, delete on all 3 shares.
         peer.succeed("ip route replace 192.168.66.3/32 dev eth1 src 192.168.65.10")
         peer.succeed("printf 'hello-nas\\n' > /tmp/sample.txt")
         peer.succeed(
-            "smbclient //192.168.66.3/music -U share%sharepass -m SMB3 "
+            "smbclient //192.168.66.3/music -N -m SMB3 "
             "-c 'put /tmp/sample.txt track.txt; rename track.txt track2.txt; get track2.txt /tmp/out.txt'"
         )
         peer.succeed("grep -qxF 'hello-nas' /tmp/out.txt")
         nas.succeed("getfattr -n user.DOSATTRIB /mnt/data/shares/music/track2.txt")
-        # Restricted user (media) can READ track2.txt on music, but CANNOT write or delete!
+        nas.succeed("stat -c '%U:%G' /mnt/data/shares/music/track2.txt | grep -qxF 'share:share'")
         peer.succeed(
-            "smbclient //192.168.66.3/music -U media%mediapass -m SMB3 "
-            "-c 'get track2.txt /tmp/media-read.txt'"
+            "smbclient //192.168.66.3/installers -N -m SMB3 "
+            "-c 'put /tmp/sample.txt setup.txt; del setup.txt'"
         )
-        peer.succeed("grep -qxF 'hello-nas' /tmp/media-read.txt")
-        peer.fail(
-            "smbclient //192.168.66.3/music -U media%mediapass -m SMB3 "
-            "-c 'put /tmp/sample.txt forbidden.txt'"
-        )
-        # Restricted user (media) cannot access installers or scratch at all.
-        peer.fail(
-            "smbclient //192.168.66.3/installers -U media%mediapass -m SMB3 -c 'ls'"
-        )
-        # smbclient's `del` can exit 0 on NT_STATUS errors; assert both SMB
-        # rejection and that the file still exists intact on disk.
-        out = peer.succeed(
-            "smbclient //192.168.66.3/music -U media%mediapass -m SMB3 "
-            "-c 'del track2.txt' 2>&1 || true"
-        )
-        assert "NT_STATUS_" in out, f"expected NT_STATUS rejection for media del, got: {out}"
-        nas.succeed("test -f /mnt/data/shares/music/track2.txt")
-        # Guest access is refused.
-        peer.fail("smbclient //192.168.66.3/music -N -m SMB3 -c 'ls'")
-        peer.fail("smbclient //192.168.66.3/scratch -N -m SMB3 -c 'ls'")
-        # Clean up with authorized user.
         peer.succeed(
-            "smbclient //192.168.66.3/music -U share%sharepass -m SMB3 -c 'del track2.txt'"
+            "smbclient //192.168.66.3/scratch -N -m SMB3 "
+            "-c 'put /tmp/sample.txt tmp.txt; del tmp.txt'"
         )
+        # Authenticated share user ALSO works seamlessly (for fresh Win11 24H2 clients).
+        peer.succeed(
+            "smbclient //192.168.66.3/music -U share%sharepass -m SMB3 "
+            "-c 'get track2.txt /tmp/auth-read.txt; del track2.txt'"
+        )
+        peer.succeed("grep -qxF 'hello-nas' /tmp/auth-read.txt")
 
     with subtest("6. native Nginx *.local.ahara.io wildcard TLS"):
         peer.wait_until_succeeds(

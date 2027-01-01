@@ -178,6 +178,51 @@ class TestParsersAndApi(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_send_test_alert_endpoint(self):
+        received = []
+
+        class FakeAlertmanager(api.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                received.append((self.path, json.loads(self.rfile.read(length).decode("utf-8"))))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        with tempfile.TemporaryDirectory() as td:
+            api.CONFIG["audit_log"] = os.path.join(td, "audit.jsonl")
+            am = api.ThreadingHTTPServer(("127.0.0.1", 0), FakeAlertmanager)
+            prev_am_url = api.CONFIG["alertmanager_url"]
+            api.CONFIG["alertmanager_url"] = f"http://127.0.0.1:{am.server_address[1]}"
+            server = api.ThreadingHTTPServer(("127.0.0.1", 0), api.ConsoleApiHandler)
+            t_am = threading.Thread(target=am.serve_forever, daemon=True)
+            t_api = threading.Thread(target=server.serve_forever, daemon=True)
+            t_am.start()
+            t_api.start()
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{server.server_address[1]}/api/alerts/test",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json", "x-actor": "chris"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req) as r:
+                    self.assertEqual(r.status, 200)
+                    body = json.loads(r.read())
+                    self.assertTrue(body["ok"])
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0][0], "/api/v2/alerts")
+                self.assertEqual(received[0][1][0]["labels"]["alertname"], "ConsoleTestAlert")
+            finally:
+                api.CONFIG["alertmanager_url"] = prev_am_url
+                server.shutdown()
+                server.server_close()
+                am.shutdown()
+                am.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1308,6 +1308,37 @@ class ConsoleApiHandler(BaseHTTPRequestHandler):
             append_audit(actor, "maintenance.run", unit, "ok" if rc == 0 else "error", err.strip())
             self._send_json(200 if rc == 0 else 500, {"ok": rc == 0, "unit": unit, "error": err.strip() if rc != 0 else None})
 
+        elif path == "/api/alerts/test":
+            now_dt = datetime.datetime.now(datetime.timezone.utc)
+            end_dt = now_dt + datetime.timedelta(minutes=2)
+            payload = [
+                {
+                    "labels": {
+                        "alertname": "ConsoleTestAlert",
+                        "severity": "warning",
+                        "component": "test",
+                        "host": "nas",
+                        "source": "console",
+                    },
+                    "annotations": {
+                        "summary": "Test alert from manage.local.ahara.io",
+                        "description": f"Triggered by {actor} to verify bare-metal Alertmanager -> AWS SES email delivery.",
+                    },
+                    "startsAt": now_dt.isoformat(),
+                    "endsAt": end_dt.isoformat(),
+                }
+            ]
+            st, res = http_json(f"{CONFIG['alertmanager_url']}/api/v2/alerts", method="POST", payload=payload)
+            ok = 200 <= st < 300
+            append_audit(actor, "alert.test", "ConsoleTestAlert", "ok" if ok else "error", "" if ok else str(res))
+            self._send_json(
+                200 if ok else st,
+                {
+                    "ok": ok,
+                    "message": "Test alert sent to Alertmanager — email will arrive within ~30s." if ok else str(res),
+                },
+            )
+
         elif path == "/api/alerts/silence":
             matchers = body.get("matchers")
             duration_min = int(body.get("duration_minutes") or 60)

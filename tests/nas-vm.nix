@@ -120,7 +120,7 @@ pkgs.testers.runNixOSTest {
 
           # Authorized client cert: CN=spiffe://ahara/appliance/trust
           openssl req -new -newkey rsa:2048 -nodes \
-            -subj "/CN=spiffe://ahara/appliance/trust" \
+            -subj '/CN=spiffe:\/\/ahara\/appliance\/trust' \
             -keyout /tmp/trust-client.key -out /tmp/trust-client.csr
           openssl x509 -req -in /tmp/trust-client.csr \
             -CA ${testSite.identity.authority} -CAkey ${testSite.identity.dir}/test-ca.key \
@@ -128,7 +128,7 @@ pkgs.testers.runNixOSTest {
 
           # Unauthorized CA-signed client cert: CN=spiffe://ahara/appliance/gateway
           openssl req -new -newkey rsa:2048 -nodes \
-            -subj "/CN=spiffe://ahara/appliance/gateway" \
+            -subj '/CN=spiffe:\/\/ahara\/appliance\/gateway' \
             -keyout /tmp/wrong-client.key -out /tmp/wrong-client.csr
           openssl x509 -req -in /tmp/wrong-client.csr \
             -CA ${testSite.identity.authority} -CAkey ${testSite.identity.dir}/test-ca.key \
@@ -158,6 +158,7 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     start_all()
     nas.wait_for_unit("multi-user.target")
+    nas.wait_for_unit("test-certificate.service")
 
     with subtest("1. interface renamed by MAC and firewall source-pinned"):
         nas.wait_until_succeeds("ip link show lan0")

@@ -62,6 +62,38 @@
 
       checks.${system} = {
         site-validation = import ./tests/site-validation.nix { inherit pkgs; };
+        unit-wiring = import ./tests/unit-wiring.nix {
+          inherit pkgs site;
+          nasConfig = self.nixosConfigurations.nas.config;
+        };
+        console-api-tests =
+          pkgs.runCommand "ahara-nas-console-api-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 -m unittest discover -s ${./scripts/console-api} -v
+              touch "$out"
+            '';
+        nas-update-tests =
+          let
+            nasUpdateExec =
+              self.nixosConfigurations.nas.config.systemd.services.nas-update.serviceConfig.ExecStart;
+          in
+          pkgs.runCommand "ahara-nas-update-tests"
+            {
+              nativeBuildInputs = [
+                pkgs.bash
+                pkgs.coreutils
+                pkgs.git
+                pkgs.gnugrep
+                pkgs.jq
+              ];
+            }
+            ''
+              bash ${./tests/test-nas-update.sh} ${nasUpdateExec}
+              touch "$out"
+            '';
         nas-system = self.nixosConfigurations.nas.config.system.build.toplevel;
         nas-vm = import ./tests/nas-vm.nix { inherit pkgs; };
       };

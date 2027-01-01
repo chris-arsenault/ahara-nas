@@ -177,14 +177,15 @@ let
       (cd "$out" && sha256sum "$(basename "$archive")" > "SHA256SUMS-$stamp.txt")
 
       # 5. Upload to S3 (daily + Sunday weekly copy)
+      aws_bin="''${NAS_BACKUP_AWS_BIN:-aws}"
       echo "nas-backup: uploading $size_bytes bytes to s3://$bucket/$day_prefix/"
-      aws s3 cp "$archive" "s3://$bucket/$day_prefix/$(basename "$archive")" --region "$region" --only-show-errors
-      aws s3 cp "$out/SHA256SUMS-$stamp.txt" "s3://$bucket/$day_prefix/SHA256SUMS-$stamp.txt" --region "$region" --only-show-errors
+      "$aws_bin" s3 cp "$archive" "s3://$bucket/$day_prefix/$(basename "$archive")" --region "$region" --only-show-errors
+      "$aws_bin" s3 cp "$out/SHA256SUMS-$stamp.txt" "s3://$bucket/$day_prefix/SHA256SUMS-$stamp.txt" --region "$region" --only-show-errors
 
       if [ "$day_of_week" = "7" ]; then
         week_prefix="weekly/$(date -u +%Y-W%V)"
-        aws s3 cp "$archive" "s3://$bucket/$week_prefix/$(basename "$archive")" --region "$region" --only-show-errors
-        aws s3 cp "$out/SHA256SUMS-$stamp.txt" "s3://$bucket/$week_prefix/SHA256SUMS-$stamp.txt" --region "$region" --only-show-errors
+        "$aws_bin" s3 cp "$archive" "s3://$bucket/$week_prefix/$(basename "$archive")" --region "$region" --only-show-errors
+        "$aws_bin" s3 cp "$out/SHA256SUMS-$stamp.txt" "s3://$bucket/$week_prefix/SHA256SUMS-$stamp.txt" --region "$region" --only-show-errors
       fi
 
       end_ts=$(date +%s)

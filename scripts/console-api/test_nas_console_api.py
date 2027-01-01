@@ -139,6 +139,35 @@ class TestParsersAndApi(unittest.TestCase):
                     urllib.request.urlopen(req3)
                 self.assertEqual(ctx3.exception.code, 400)
 
+                # Reject K3s logs shell/path injection in namespace/pod/container
+                with self.assertRaises(urllib.error.HTTPError) as ctx4:
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api/k3s/logs?namespace=default&pod=bad;id"
+                    )
+                self.assertEqual(ctx4.exception.code, 400)
+
+                # Reject K3s rollout restart with disallowed kind or invalid name
+                req5 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/k3s/restart",
+                    data=json.dumps({"namespace": "default", "kind": "secret", "name": "foo"}).encode(),
+                    headers={"Content-Type": "application/json", "x-actor": "chris"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx5:
+                    urllib.request.urlopen(req5)
+                self.assertEqual(ctx5.exception.code, 400)
+
+                # Reject ZFS snapshot path traversal outside pool
+                req6 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/zfs/snapshot",
+                    data=json.dumps({"dataset": "rpool/root", "name": "snap1"}).encode(),
+                    headers={"Content-Type": "application/json", "x-actor": "chris"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx6:
+                    urllib.request.urlopen(req6)
+                self.assertEqual(ctx6.exception.code, 400)
+
                 # Audit log read works
                 api.append_audit("chris", "zfs.scrub.start", "data", "ok", "started")
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/audit") as r:

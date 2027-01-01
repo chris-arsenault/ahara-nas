@@ -124,16 +124,24 @@ let
       nix
     ];
     text = ''
-      state_dir=/var/lib/nas-update
-      machine=/var/lib/ahara-nas/machine-values.json
+      state_dir="''${NAS_UPDATE_STATE_DIR:-/var/lib/nas-update}"
+      machine="''${NAS_UPDATE_MACHINE_VALUES:-/var/lib/ahara-nas/machine-values.json}"
       mkdir -p "$state_dir"
+
+      now_epoch() {
+        if [ -n "''${NAS_UPDATE_NOW:-}" ]; then
+          echo "$NAS_UPDATE_NOW"
+        else
+          date +%s
+        fi
+      }
 
       [ -r "$machine" ] || {
         echo "no $machine on this host; refusing to build placeholder machine facts"
         exit 1
       }
 
-      repo_url="${d.repoUrl}"
+      repo_url="''${NAS_UPDATE_REPO_URL:-${d.repoUrl}}"
       target=$(git ls-remote "$repo_url" "refs/heads/${d.branch}" | awk '{print $1}')
       if [ -z "$target" ]; then
         echo "no ${d.branch} ref published yet; nothing to do"
@@ -164,7 +172,7 @@ let
         read -r failed_desired failed_attempts failed_next_retry < "$failed_file" || true
       fi
 
-      now_ts=$(date +%s)
+      now_ts=$(now_epoch)
       if [ "$failed_desired" = "$desired" ]; then
         if [ "$failed_attempts" -ge 3 ]; then
           echo "release $desired quarantined after $failed_attempts failed attempts; waiting for a new release (or remove $failed_file to retry)"
@@ -177,7 +185,7 @@ let
       fi
 
       echo "building release $target with machine values $machine_hash (current: $current)"
-      workdir=$(mktemp -d /var/tmp/nas-update.XXXXXX)
+      workdir=$(mktemp -d "''${TMPDIR:-/var/tmp}/nas-update.XXXXXX")
       trap 'rm -rf "$workdir"' EXIT
       git clone --quiet --depth 1 "$repo_url" "$workdir/repo" 2>/dev/null || \
         git clone --quiet "$repo_url" "$workdir/repo"
@@ -186,9 +194,13 @@ let
       rm -rf "$workdir/repo/.git"
       install -m 0644 "$machine" "$workdir/repo/hosts/nas/machine-values.json"
 
-      next=$(nix build --no-link --print-out-paths \
-        "path:$workdir/repo#nixosConfigurations.${site.host.name}.config.system.build.toplevel")
-      prev=$(readlink -f /run/current-system)
+      if [ -n "''${NAS_UPDATE_BUILD_CMD:-}" ]; then
+        next=$("$NAS_UPDATE_BUILD_CMD" "$workdir/repo")
+      else
+        next=$(nix build --no-link --print-out-paths \
+          "path:$workdir/repo#nixosConfigurations.${site.host.name}.config.system.build.toplevel")
+      fi
+      prev="''${NAS_UPDATE_PREV_SYSTEM:-$(readlink -f /run/current-system)}"
 
       if [ "$next" = "$prev" ]; then
         rm -f "$failed_file"
@@ -200,7 +212,7 @@ let
       record_status() {
         local st="$1" sha="$2" rb="$3" att="$4" quar="$5"
         local ts
-        ts=$(date +%s)
+        ts=$(now_epoch)
         printf '{"timestamp":%s,"status":"%s","release":"%s","rollbacks":%s,"attempts":%s,"quarantined":%s}\n' \
           "$ts" "$st" "$sha" "$rb" "$att" "$quar" > "$state_dir/status.json"
       }
@@ -220,12 +232,12 @@ let
           att=1
         fi
         if [ "$att" -eq 1 ]; then
-          next_ts=$(( $(date +%s) + 300 ))
+          next_ts=$(( $(now_epoch) + 300 ))
           status="rolled_back"
           quar=0
           echo "release $desired failed (attempt 1/3); backing off 5m before retry 1"
         elif [ "$att" -eq 2 ]; then
-          next_ts=$(( $(date +%s) + 900 ))
+          next_ts=$(( $(now_epoch) + 900 ))
           status="rolled_back"
           quar=0
           echo "release $desired failed (attempt 2/3); backing off 15m before final retry"
@@ -254,7 +266,9 @@ let
         exit 1
       fi
 
-      nix-env --profile /nix/var/nix/profiles/system --set "$next"
+      if [ -z "''${NAS_UPDATE_BUILD_CMD:-}" ]; then
+        nix-env --profile /nix/var/nix/profiles/system --set "$next"
+      fi
       "$next/bin/switch-to-configuration" boot
       rm -f "$failed_file"
       echo "$desired" >"$state_dir/current"

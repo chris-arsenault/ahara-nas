@@ -10,7 +10,12 @@ COPY tests ./tests
 COPY scripts ./scripts
 
 FROM source AS evaluate
-RUN nix --extra-experimental-features "nix-command flakes" flake check --no-build --print-build-logs
+RUN nix --extra-experimental-features "nix-command flakes" flake check --no-build --print-build-logs \
+  && nix --extra-experimental-features "nix-command flakes" build --no-link --print-build-logs \
+     .#checks.x86_64-linux.site-validation \
+     .#checks.x86_64-linux.unit-wiring \
+     .#checks.x86_64-linux.console-api-tests \
+     .#checks.x86_64-linux.nas-update-tests
 
-FROM source AS test
+FROM evaluate AS test
 RUN nix --extra-experimental-features "nix-command flakes" build .#checks.x86_64-linux.nas-vm --print-build-logs

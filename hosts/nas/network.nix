@@ -73,6 +73,7 @@ in
       ip saddr { ${pgClients} } tcp dport ${toString site.postgres.port} accept comment "nas:postgres"
       ip saddr { ${k3sClients} } tcp dport ${toString k.apiPort} accept comment "nas:k3s-api"
       ip saddr ${n.devboxIp}/32 tcp dport 30081 accept comment "nas:sulion-node"
+      ip saddr ${n.devboxIp}/32 tcp dport 5361 accept comment "nas:embeddings"
       ip saddr { ${awsHttpClients} } tcp dport { 7882, 8095, 30038, 30080 } accept comment "nas:aws-http"
       ip saddr ${n.iotLanCidr} tcp dport 7882 accept comment "nas:airwave-iot"
       ip saddr { ${obsClients} } tcp dport { 3100, 4317, 4318, 8428 } accept comment "nas:observability-ingest"

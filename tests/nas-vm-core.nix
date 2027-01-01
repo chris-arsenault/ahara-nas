@@ -30,6 +30,10 @@ base.mkNasVm {
             "nft list ruleset | grep -F 'nas:sulion-node' | "
             "grep -qF 'ip saddr 192.168.66.4 tcp dport 30081'"
         )
+        nas.succeed(
+            "nft list ruleset | grep -F 'nas:embeddings' | "
+            "grep -qF 'ip saddr 192.168.66.4 tcp dport 5361 accept'"
+        )
         nas.succeed("nft list ruleset | grep -qF 'nas:smb'")
         nas.succeed("nft list ruleset | grep -qF 'nas:postgres'")
         nas.succeed("nft list ruleset | grep -qF 'nas:k3s-api'")

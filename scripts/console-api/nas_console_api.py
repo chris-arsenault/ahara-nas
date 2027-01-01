@@ -1752,6 +1752,23 @@ class ConsoleApiHandler(BaseHTTPRequestHandler):
             append_audit(actor, "alert.silence", json.dumps(matchers), "ok" if ok else "error", comment)
             self._send_json(st, res)
 
+        elif path == "/api/ipmi/intrusion-reset":
+            if not os.path.exists("/dev/ipmi0"):
+                self._send_json(503, {"ok": False, "message": "In-band IPMI device /dev/ipmi0 not present"})
+                return
+            rc, out, err = run_cmd(["ipmitool", "raw", "0x30", "0x03"], timeout=15)
+            detail = err.strip() or out.strip() or "Chassis intrusion latch reset"
+            append_audit(actor, "ipmi.intrusion.reset", "nas", "ok" if rc == 0 else "error", detail)
+            self._send_json(
+                200 if rc == 0 else 500,
+                {
+                    "ok": rc == 0,
+                    "message": "Chassis intrusion latch reset (alert clears on next 30s scrape if cover is closed)."
+                    if rc == 0
+                    else detail,
+                },
+            )
+
         elif path == "/api/ipmi/power":
             action = str(body.get("action") or "")
             confirm = str(body.get("confirm") or "")

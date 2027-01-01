@@ -399,6 +399,32 @@ class TestParsersAndApi(unittest.TestCase):
             loki_srv.shutdown()
             loki_srv.server_close()
 
+    def test_ipmi_intrusion_reset_endpoint(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            api.CONFIG["audit_log"] = os.path.join(td, "audit.jsonl")
+            server = api.ThreadingHTTPServer(("127.0.0.1", 0), api.ConsoleApiHandler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                with patch.object(api.os.path, "exists", return_value=True), patch.object(
+                    api, "run_cmd", return_value=(0, "", "")
+                ) as mock_cmd:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{server.server_address[1]}/api/ipmi/intrusion-reset",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json", "x-actor": "chris"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req) as r:
+                        self.assertEqual(r.status, 200)
+                        body = json.loads(r.read())
+                    self.assertTrue(body["ok"])
+                    mock_cmd.assert_called_once_with(["ipmitool", "raw", "0x30", "0x03"], timeout=15)
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

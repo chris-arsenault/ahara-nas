@@ -223,7 +223,7 @@ let
         rules = [
           {
             alert = "IpmiSensorCritical";
-            expr = ''ipmi_sensor_state{name!="Chassis Intru",type!="Physical Security"} == 2'';
+            expr = "ipmi_sensor_state == 2";
             "for" = "2m";
             labels = {
               severity = "critical";

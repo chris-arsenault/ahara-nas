@@ -141,7 +141,7 @@ let
       dbs=$(runuser -u postgres -- psql -At -c "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;")
       for db in $dbs; do
         echo "nas-backup: dumping database $db"
-        runuser -u postgres -- pg_dump -Fc --no-acl=false "$db" -f "$stage/postgres/$db.dump"
+        runuser -u postgres -- pg_dump -Fc "$db" > "$stage/postgres/$db.dump"
       done
 
       # 2. Sulion secret broker master key
@@ -168,8 +168,9 @@ let
       archive="$out/nas-backup-$stamp.tar.gz.age"
       tar -czf - -C "$stage" . | age -R "$recipients_file" -o "$archive"
 
-      # Verify ciphertext header and non-zero size
-      if [ ! -s "$archive" ] || ! head -c 22 "$archive" | grep -q "age-encryption.org/v1"; then
+      # Verify ciphertext header and non-zero size (avoid SIGPIPE under pipefail)
+      header=$(head -c 21 "$archive" 2>/dev/null || true)
+      if [ ! -s "$archive" ] || [ "$header" != "age-encryption.org/v1" ]; then
         fail_and_record 4 "encrypted archive verification failed"
       fi
 

@@ -104,4 +104,88 @@ in
       ConditionPathIsMountPoint = site.storage.mounts.postgres;
     };
   };
+
+  # Daily retention pruning for ahara_engineering_quality:
+  # Keeps ci_run and quality_scan trend rollups indefinitely while pruning
+  # heavy per-file/per-function/finding detail rows beyond the latest 5
+  # complete scans on main/master and latest 2 scans (<7d) on other branches.
+  systemd.services.pg-prune-engineering-quality = {
+    description = "Prune old detail rows in ahara_engineering_quality while preserving trend history";
+    after = [ "postgresql.service" ];
+    requires = [ "postgresql.service" ];
+    unitConfig.ConditionPathIsMountPoint = site.storage.mounts.postgres;
+    serviceConfig = {
+      Type = "oneshot";
+      User = "postgres";
+      Group = "postgres";
+      ExecStart = lib.getExe (
+        pkgs.writeShellApplication {
+          name = "pg-prune-engineering-quality";
+          runtimeInputs = [ pkgs.postgresql_18 ];
+          text = ''
+            set -euo pipefail
+            if ! psql -Atqc "SELECT 1 FROM pg_database WHERE datname = 'ahara_engineering_quality'" | grep -q '^1$'; then
+              echo "pg-prune-engineering-quality: database absent; skipping"
+              exit 0
+            fi
+            psql -d ahara_engineering_quality -v ON_ERROR_STOP=1 <<'SQL'
+            DO $$
+            BEGIN
+              IF to_regclass('public.quality_scan') IS NULL THEN
+                RETURN;
+              END IF;
+
+              CREATE TEMP TABLE _keep_scans ON COMMIT DROP AS
+              SELECT scan_id FROM (
+                SELECT
+                  scan_id,
+                  branch,
+                  completed_at,
+                  ROW_NUMBER() OVER (PARTITION BY repo, branch ORDER BY completed_at DESC) AS rn
+                FROM quality_scan
+                WHERE status = 'complete'
+              ) ranked
+              WHERE (branch IN ('main', 'master') AND rn <= 5)
+                 OR (branch NOT IN ('main', 'master') AND rn <= 2 AND completed_at >= NOW() - INTERVAL '7 days')
+              UNION
+              SELECT scan_id FROM quality_scan
+              WHERE status <> 'complete' AND started_at >= NOW() - INTERVAL '24 hours';
+
+              CREATE TEMP TABLE _keep_runs ON COMMIT DROP AS
+              SELECT run_id FROM (
+                SELECT
+                  run_id,
+                  branch,
+                  created_at,
+                  ROW_NUMBER() OVER (PARTITION BY repo, branch ORDER BY created_at DESC) AS rn
+                FROM ci_run
+              ) ranked
+              WHERE (branch IN ('main', 'master') AND rn <= 5)
+                 OR (branch NOT IN ('main', 'master') AND rn <= 2 AND created_at >= NOW() - INTERVAL '7 days');
+
+              DELETE FROM quality_function_metric WHERE scan_id NOT IN (SELECT scan_id FROM _keep_scans);
+              DELETE FROM quality_file_metric     WHERE scan_id NOT IN (SELECT scan_id FROM _keep_scans);
+              DELETE FROM quality_finding         WHERE scan_id NOT IN (SELECT scan_id FROM _keep_scans);
+              DELETE FROM test_suite              WHERE run_id  NOT IN (SELECT run_id  FROM _keep_runs);
+              DELETE FROM coverage_file           WHERE run_id  IN (SELECT run_id FROM ci_run WHERE created_at < NOW() - INTERVAL '7 days');
+              DELETE FROM ci_check                WHERE run_id  IN (SELECT run_id FROM ci_run WHERE created_at < NOW() - INTERVAL '7 days');
+            END $$;
+            VACUUM (ANALYZE) quality_function_metric, quality_file_metric, quality_finding, test_suite, coverage_file, ci_check;
+            SQL
+            echo "pg-prune-engineering-quality: retention pass complete"
+          '';
+        }
+      );
+    };
+  };
+
+  systemd.timers.pg-prune-engineering-quality = {
+    description = "Daily retention pruning for ahara_engineering_quality";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "*-*-* 04:15:00";
+      Persistent = true;
+      RandomizedDelaySec = "30m";
+    };
+  };
 }

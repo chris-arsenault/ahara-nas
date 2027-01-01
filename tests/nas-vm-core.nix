@@ -139,5 +139,38 @@ base.mkNasVm {
             | grep -qxF 'sent'
         """)
         nas.succeed("journalctl -u nas-alert-ses-bridge --no-pager | grep -q 'VmTestAlert'")
+
+    with subtest("6. unified restic backup runner, telemetry, /api/backups & /api/network"):
+        nas.succeed("mkdir -p /mnt/data/observability/loki /tmp/test-restic-repo")
+        nas.succeed("printf 'sample loki chunk\n' > /mnt/data/observability/loki/chunk-1")
+        nas.succeed("printf 'test-restic-pw-123456\n' > /tmp/restic.pw && chmod 600 /tmp/restic.pw")
+        nas.succeed(
+            "RESTIC_REPOSITORY=/tmp/test-restic-repo RESTIC_PASSWORD_FILE=/tmp/restic.pw "
+            "nas-backup run ops-meta"
+        )
+        nas.succeed(
+            "RESTIC_REPOSITORY=/tmp/test-restic-repo RESTIC_PASSWORD_FILE=/tmp/restic.pw "
+            "nas-backup run obs-loki"
+        )
+        nas.succeed(
+            "RESTIC_REPOSITORY=/tmp/test-restic-repo RESTIC_PASSWORD_FILE=/tmp/restic.pw "
+            "nas-backup forget"
+        )
+        nas.succeed("nas-backup status | grep -q '\"target\": \"obs-loki\"'")
+        nas.succeed("systemctl start nas-textfile-metrics.service")
+        nas.succeed(
+            "grep -q '^nas_backup_last_success_timestamp_seconds{target=\"obs-loki\"}' "
+            "/var/lib/node-exporter/textfile/nas_custom.prom"
+        )
+        backups_body = nas.succeed(
+            "curl -skf --max-time 15 --cert /tmp/trust-client.crt --key /tmp/trust-client.key "
+            "https://192.168.66.3:8440/api/backups"
+        )
+        assert '"obs-loki"' in backups_body and '"sulion"' in backups_body, backups_body
+        net_body = nas.succeed(
+            "curl -skf --max-time 15 --cert /tmp/trust-client.crt --key /tmp/trust-client.key "
+            "https://192.168.66.3:8440/api/network"
+        )
+        assert '"wireguard"' in net_body and '"suricata"' in net_body, net_body
   '';
 }

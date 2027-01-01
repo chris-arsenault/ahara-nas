@@ -38,6 +38,9 @@ CONFIG = {
     "kubeconfig": os.environ.get("NAS_KUBECONFIG", "/etc/rancher/k3s/k3s.yaml"),
     "audit_log": os.environ.get("NAS_AUDIT_LOG", "/var/lib/ahara-nas/console-audit.jsonl"),
     "backup_state": os.environ.get("NAS_BACKUP_STATE", "/var/lib/ahara-nas/last-backup.json"),
+    "backup_dir": os.environ.get("NAS_BACKUP_DIR", "/var/lib/ahara-nas/backups"),
+    "backup_repo": os.environ.get("NAS_BACKUP_REPO", "s3:ahara-nas-backups/restic"),
+    "sulion_url": os.environ.get("NAS_SULION_URL", "http://127.0.0.1:30080"),
     "update_state": os.environ.get("NAS_UPDATE_STATE", "/var/lib/nas-update/status.json"),
     "topology_file": os.environ.get("NAS_TOPOLOGY_FILE", ""),
     "pg_port": int(os.environ.get("NAS_PG_PORT", "5432")),
@@ -73,12 +76,23 @@ TRACKED_UNITS = [
 MAINTENANCE_TIMERS = [
     ("zfs-scrub-{pool}.timer", "zfs-scrub-{pool}.service", "ZFS Pool Scrub", True),
     ("zfs-trim.timer", "zfs-trim.service", "ZFS SSD TRIM", True),
+    ("pg-prune-engineering-quality.timer", "pg-prune-engineering-quality.service", "Engineering Quality DB Retention Prune", True),
     ("nas-update.timer", "nas-update.service", "NixOS Release Pull & Health Gate", True),
     ("nix-gc.timer", "nix-gc.service", "Nix Store Garbage Collection", True),
     ("ahara-enroll.timer", "ahara-enroll.service", "Machine Identity & Wildcard Cert Renewal", True),
     ("nas-heartbeat.timer", "nas-heartbeat.service", "CloudWatch Dead Man's Switch Heartbeat", False),
     ("zfs-snapshot-hourly.timer", "zfs-snapshot-hourly.service", "ZFS Hourly Snapshots", False),
     ("zfs-snapshot-daily.timer", "zfs-snapshot-daily.service", "ZFS Daily Snapshots", False),
+]
+
+RESTIC_TARGETS = [
+    ("obs-loki", "Loki Forensic Logs", "Every 6h", "28×6h · 30d · 3m"),
+    ("pg-broker", "Sulion Broker DB & Master Key", "Every 3d", "8 recent · 4w · 3m"),
+    ("pg-quality", "Engineering Quality DB", "Weekly (Sun)", "4w · 3m"),
+    ("obs-metrics", "VictoriaMetrics & Sensors-Long", "Weekly (Sun)", "4w · 3m"),
+    ("ops-meta", "ZFS Layout, Machine & K3s Metadata", "Weekly (Sun)", "4w · 6m"),
+    ("music", "Music Library (/mnt/data/shares/music)", "Weekly (Sat)", "4w · 3m"),
+    ("prune", "Restic Retention & Prune", "Weekly (Mon)", "Applies policy & compacts"),
 ]
 
 
@@ -971,6 +985,278 @@ def get_maintenance_data() -> dict[str, Any]:
     }
 
 
+def _iso_to_epoch(val: str | None) -> int | None:
+    if not val:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(val.replace("Z", "+00:00"))
+        return int(dt.timestamp())
+    except Exception:
+        return None
+
+
+def get_backups_data() -> dict[str, Any]:
+    targets: list[dict[str, Any]] = []
+    backup_dir = CONFIG["backup_dir"]
+
+    def usec_to_sec(val: str) -> int | None:
+        return int(val) // 1_000_000 if val.isdigit() and int(val) > 0 else None
+
+    # 1. NAS-managed restic targets
+    for tid, label, cadence, retention in RESTIC_TARGETS:
+        t_unit = f"nas-backup-{tid}.timer"
+        s_unit = f"nas-backup-{tid}.service"
+        rc_t, out_t, _ = run_cmd(
+            ["systemctl", "show", t_unit, "--property=ActiveState,LastTriggerUSec,NextElapseUSecRealtime"],
+            timeout=5,
+        )
+        t_props = dict(line.split("=", 1) for line in out_t.splitlines() if "=" in line) if rc_t == 0 else {}
+        rc_s, out_s, _ = run_cmd(
+            ["systemctl", "show", s_unit, "--property=ActiveState,Result,ExecMainStatus"],
+            timeout=5,
+        )
+        s_props = dict(line.split("=", 1) for line in out_s.splitlines() if "=" in line) if rc_s == 0 else {}
+        state = read_json_file(os.path.join(backup_dir, f"{tid}.json")) or {}
+
+        running = s_props.get("ActiveState") in ("activating", "active")
+        if running:
+            status = "running"
+        elif state:
+            status = "ok" if state.get("exit_code") == 0 else "error"
+        elif s_props.get("Result") == "success":
+            status = "ok"
+        elif s_props.get("Result") in ("exit-code", "timeout", "failed"):
+            status = "error"
+        else:
+            status = "never"
+
+        targets.append(
+            {
+                "id": tid,
+                "label": label,
+                "group": "nas-restic",
+                "engine": "restic",
+                "cadence": cadence,
+                "retention": retention,
+                "status": status,
+                "last_run": state.get("timestamp") or usec_to_sec(t_props.get("LastTriggerUSec", "")),
+                "last_success": state.get("last_success_timestamp") or (state.get("timestamp") if status == "ok" else None),
+                "next_run": usec_to_sec(t_props.get("NextElapseUSecRealtime", "")),
+                "duration_seconds": state.get("duration_seconds"),
+                "total_bytes": state.get("total_bytes"),
+                "data_added_bytes": state.get("data_added_bytes"),
+                "snapshot_count": state.get("snapshot_count"),
+                "can_run": True,
+                "can_verify": False,
+                "detail": state.get("message") or ("Running…" if running else "Awaiting first scheduled run"),
+            }
+        )
+
+    # 2. Sulion self-managed archive (durable PG dump + idle transcripts -> S3 Glacier IR)
+    st_sul, sul = http_json(f"{CONFIG['sulion_url']}/api/admin/archive", timeout=4)
+    if st_sul == 200 and isinstance(sul, dict):
+        last_cycle = _iso_to_epoch(sul.get("last_cycle_completed_at") or sul.get("last_dump_at"))
+        archived = sul.get("archived_sessions")
+        purged = sul.get("purged_sessions")
+        bucket = sul.get("store") or sul.get("bucket") or "sulion-archive"
+        detail_parts = [str(bucket)]
+        if archived is not None:
+            detail_parts.append(f"{archived} archived")
+        if purged is not None:
+            detail_parts.append(f"{purged} purged")
+        targets.append(
+            {
+                "id": "sulion",
+                "label": "Sulion Transcripts & Durable PG Dump",
+                "group": "self-managed",
+                "engine": "sulion-archive",
+                "cadence": "Every 14d",
+                "retention": "Glacier IR (30d), permanent",
+                "status": "ok" if last_cycle else "never",
+                "last_run": last_cycle,
+                "last_success": last_cycle,
+                "next_run": None,
+                "duration_seconds": None,
+                "total_bytes": None,
+                "data_added_bytes": None,
+                "snapshot_count": archived if isinstance(archived, int) else None,
+                "can_run": True,
+                "can_verify": True,
+                "detail": " · ".join(detail_parts),
+            }
+        )
+    else:
+        targets.append(
+            {
+                "id": "sulion",
+                "label": "Sulion Transcripts & Durable PG Dump",
+                "group": "self-managed",
+                "engine": "sulion-archive",
+                "cadence": "Every 14d",
+                "retention": "Glacier IR (30d), permanent",
+                "status": "unknown",
+                "last_run": None,
+                "last_success": None,
+                "next_run": None,
+                "duration_seconds": None,
+                "total_bytes": None,
+                "data_added_bytes": None,
+                "snapshot_count": None,
+                "can_run": True,
+                "can_verify": True,
+                "detail": "Sulion API unreachable",
+            }
+        )
+
+    # 3. ahara-trust secret store S3 backup (from VictoriaMetrics node_exporter textfile)
+    trust_ts = vm_scalar("trust_secret_backup_last_run_timestamp_seconds")
+    trust_rc = vm_scalar("trust_secret_backup_last_exit_code")
+    if trust_rc is not None:
+        trust_status = "ok" if int(trust_rc) == 0 else "error"
+        trust_detail = "SSE-KMS S3 on change + daily (includes restic password & SSH keys)"
+    else:
+        trust_status = "unknown"
+        trust_detail = "Awaiting trust-secret-backup metrics from ahara-trust"
+    targets.append(
+        {
+            "id": "trust-secrets",
+            "label": "Ahara Trust Secret Store & Keys",
+            "group": "self-managed",
+            "engine": "trust-secret-backup",
+            "cadence": "On change + daily",
+            "retention": "S3 versioned (SSE-KMS)",
+            "status": trust_status,
+            "last_run": int(trust_ts) if trust_ts and trust_ts > 0 else None,
+            "last_success": int(trust_ts) if trust_ts and trust_ts > 0 and trust_status == "ok" else None,
+            "next_run": None,
+            "duration_seconds": None,
+            "total_bytes": None,
+            "data_added_bytes": None,
+            "snapshot_count": None,
+            "can_run": False,
+            "can_verify": False,
+            "detail": trust_detail,
+        }
+    )
+
+    # 4. house-sensors raw archive (from VictoriaMetrics / K3s)
+    hs_ready = vm_scalar('kube_deployment_status_replicas_ready{namespace="house-sensors",deployment="raw-archive-cleanup"}')
+    hs_ok = vm_scalar('sum(increase(house_sensors_raw_archive_cycles_total{outcome="success"}[24h]))')
+    hs_err = vm_scalar('sum(increase(house_sensors_raw_archive_cycles_total{outcome="error"}[24h]))')
+    hs_chunks = vm_scalar('sum(increase(house_sensors_raw_archive_chunks_total[24h]))')
+    if hs_ready is not None and hs_ready >= 1:
+        hs_status = "error" if (hs_err and hs_err > 0) else "ok"
+        hs_detail = f"K3s pod ready · 24h cycles ok={int(hs_ok or 0)} err={int(hs_err or 0)} · chunks={int(hs_chunks or 0)} (delete paused)"
+    else:
+        hs_status = "unknown"
+        hs_detail = "K3s deployment house-sensors/raw-archive-cleanup not reporting"
+    targets.append(
+        {
+            "id": "house-sensors-raw",
+            "label": "House Sensors Raw InfluxDB Archive",
+            "group": "self-managed",
+            "engine": "house-sensors-archive",
+            "cadence": "Hourly loop",
+            "retention": "S3 gzipped line protocol",
+            "status": hs_status,
+            "last_run": None,
+            "last_success": None,
+            "next_run": None,
+            "duration_seconds": None,
+            "total_bytes": None,
+            "data_added_bytes": None,
+            "snapshot_count": int(hs_chunks) if hs_chunks is not None else None,
+            "can_run": False,
+            "can_verify": False,
+            "detail": hs_detail,
+        }
+    )
+
+    return {
+        "bandwidth_cap_mbps": 10,
+        "repository": CONFIG["backup_repo"],
+        "targets": targets,
+    }
+
+
+def get_network_data() -> dict[str, Any]:
+    wg_up = vm_scalar("max(wg_interface_up)")
+    wg_handshake = vm_scalar("time() - max(wg_peer_latest_handshake_seconds)")
+    wg_vol_24h = vm_scalar("sum(increase(wg_peer_rx_bytes_total[24h])) + sum(increase(wg_peer_tx_bytes_total[24h]))")
+
+    suri_up = vm_scalar("max(suricata_up)")
+    suri_rules = vm_scalar("max(suricata_rules_loaded)")
+    suri_alerts_24h = vm_scalar("sum(increase(suricata_signature_alerts_total[24h]))")
+    suri_blocked = vm_scalar("max(suricata_blocked_packets_total)")
+    suri_pps = vm_scalar("sum(rate(suricata_queued_packets_total[5m]))")
+
+    flows = []
+    for row in vm_instant("sort_desc(sum by (flow) (increase(gateway_flow_bytes_total[24h])))"):
+        flow = row.get("metric", {}).get("flow", "")
+        val = float(row["value"][1])
+        if flow:
+            flows.append({"flow": flow, "bytes_24h": int(val)})
+
+    top_sigs = []
+    for row in vm_instant("sort_desc(sum by (signature, severity, dest) (increase(suricata_signature_alerts_total[24h])) > 0)"):
+        m = row.get("metric", {})
+        top_sigs.append(
+            {
+                "signature": m.get("signature", ""),
+                "severity": m.get("severity", ""),
+                "dest": m.get("dest", ""),
+                "count_24h": int(round(float(row["value"][1]))),
+            }
+        )
+
+    top_dests = []
+    for row in vm_instant("sort_desc(sum by (dest) (increase(suricata_signature_alerts_total[24h])) > 0)"):
+        dest = row.get("metric", {}).get("dest", "")
+        if dest:
+            top_dests.append({"dest": dest, "count_24h": int(round(float(row["value"][1])))})
+
+    edge_map: dict[str, dict[str, Any]] = {}
+    for row in vm_instant('up{job="host-metrics"}'):
+        inst = row.get("metric", {}).get("instance", "")
+        if inst:
+            edge_map[inst] = {"instance": inst, "up": float(row["value"][1]) == 1.0, "cpu_pct": None, "mem_pct": None, "disk_pct": None, "load1": None}
+    for row in vm_instant('100 - (avg by (instance) (rate(node_cpu_seconds_total{job="host-metrics",mode="idle"}[5m])) * 100)'):
+        inst = row.get("metric", {}).get("instance", "")
+        if inst in edge_map:
+            edge_map[inst]["cpu_pct"] = round(float(row["value"][1]), 1)
+    for row in vm_instant('100 * (1 - (node_memory_MemAvailable_bytes{job="host-metrics"} / node_memory_MemTotal_bytes{job="host-metrics"}))'):
+        inst = row.get("metric", {}).get("instance", "")
+        if inst in edge_map:
+            edge_map[inst]["mem_pct"] = round(float(row["value"][1]), 1)
+    for row in vm_instant('100 * (1 - (node_filesystem_avail_bytes{job="host-metrics",fstype!~"tmpfs|overlay",mountpoint="/"} / node_filesystem_size_bytes{job="host-metrics",fstype!~"tmpfs|overlay",mountpoint="/"}))'):
+        inst = row.get("metric", {}).get("instance", "")
+        if inst in edge_map:
+            edge_map[inst]["disk_pct"] = round(float(row["value"][1]), 1)
+    for row in vm_instant('node_load1{job="host-metrics"}'):
+        inst = row.get("metric", {}).get("instance", "")
+        if inst in edge_map:
+            edge_map[inst]["load1"] = round(float(row["value"][1]), 2)
+
+    return {
+        "wireguard": {
+            "up": wg_up == 1.0 if wg_up is not None else None,
+            "handshake_age_seconds": int(wg_handshake) if wg_handshake is not None and wg_handshake >= 0 else None,
+            "volume_24h_bytes": int(wg_vol_24h) if wg_vol_24h is not None else None,
+        },
+        "suricata": {
+            "up": suri_up == 1.0 if suri_up is not None else None,
+            "rules_loaded": int(suri_rules) if suri_rules is not None else None,
+            "alerts_24h": int(round(suri_alerts_24h)) if suri_alerts_24h is not None else None,
+            "blocked_packets": int(suri_blocked) if suri_blocked is not None else None,
+            "inspected_pps": round(suri_pps, 1) if suri_pps is not None else None,
+            "top_signatures": top_sigs[:25],
+            "top_destinations": top_dests[:15],
+        },
+        "flows_24h": flows[:25],
+        "edge_hosts": sorted(edge_map.values(), key=lambda x: x["instance"]),
+    }
+
+
 def get_alerts_data() -> dict[str, Any]:
     st_a, alerts = http_json(f"{CONFIG['alertmanager_url']}/api/v2/alerts?silenced=true&inhibited=true&active=true")
     st_s, silences = http_json(f"{CONFIG['alertmanager_url']}/api/v2/silences")
@@ -1189,6 +1475,10 @@ class ConsoleApiHandler(BaseHTTPRequestHandler):
             self._send_json(200, get_services_data())
         elif path == "/api/maintenance":
             self._send_json(200, get_maintenance_data())
+        elif path == "/api/backups":
+            self._send_json(200, get_backups_data())
+        elif path == "/api/network":
+            self._send_json(200, get_network_data())
         elif path == "/api/alerts":
             self._send_json(200, get_alerts_data())
         elif path == "/api/audit":
@@ -1306,6 +1596,33 @@ class ConsoleApiHandler(BaseHTTPRequestHandler):
             rc, out, err = run_cmd(["systemctl", "start", "--no-block", unit], timeout=10)
             append_audit(actor, "maintenance.run", unit, "ok" if rc == 0 else "error", err.strip())
             self._send_json(200 if rc == 0 else 500, {"ok": rc == 0, "unit": unit, "error": err.strip() if rc != 0 else None})
+
+        elif path == "/api/backups/run":
+            target = str(body.get("target") or "").strip()
+            restic_ids = {t[0] for t in RESTIC_TARGETS}
+            if target in restic_ids:
+                unit = f"nas-backup-{target}.service"
+                rc, out, err = run_cmd(["systemctl", "start", "--no-block", unit], timeout=10)
+                append_audit(actor, "backup.run", target, "ok" if rc == 0 else "error", err.strip())
+                self._send_json(200 if rc == 0 else 500, {"ok": rc == 0, "target": target, "unit": unit, "error": err.strip() if rc != 0 else None})
+            elif target == "sulion":
+                st, res = http_json(f"{CONFIG['sulion_url']}/api/admin/archive/run", method="POST", payload={}, timeout=10)
+                ok = 200 <= st < 300
+                append_audit(actor, "backup.run", "sulion", "ok" if ok else "error", "" if ok else str(res))
+                self._send_json(200 if ok else st, {"ok": ok, "target": "sulion", "result": res})
+            else:
+                self._send_json(400, {"error": f"backup target '{target}' is not triggerable"})
+
+        elif path == "/api/backups/verify":
+            target = str(body.get("target") or "").strip()
+            deep = bool(body.get("deep", False))
+            if target == "sulion":
+                st, res = http_json(f"{CONFIG['sulion_url']}/api/admin/archive/verify", method="POST", payload={"deep": deep}, timeout=10)
+                ok = 200 <= st < 300
+                append_audit(actor, "backup.verify", "sulion", "ok" if ok else "error", f"deep={deep}" if ok else str(res))
+                self._send_json(200 if ok else st, {"ok": ok, "target": "sulion", "result": res})
+            else:
+                self._send_json(400, {"error": f"backup verify not supported for target '{target}'"})
 
         elif path == "/api/alerts/test":
             now_dt = datetime.datetime.now(datetime.timezone.utc)

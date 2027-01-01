@@ -223,6 +223,122 @@ class TestParsersAndApi(unittest.TestCase):
                 am.shutdown()
                 am.server_close()
 
+    def test_backups_and_network_endpoints(self):
+        sulion_calls = []
+
+        class FakeSulion(api.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/api/admin/archive":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "store": "sulion-archive-test",
+                                "last_cycle_completed_at": "2027-01-01T00:00:00Z",
+                                "archived_sessions": 42,
+                                "purged_sessions": 38,
+                            }
+                        ).encode()
+                    )
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                sulion_calls.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"queued": True}).encode())
+
+        with tempfile.TemporaryDirectory() as td:
+            bdir = os.path.join(td, "backups")
+            os.makedirs(bdir)
+            with open(os.path.join(bdir, "obs-loki.json"), "w") as fh:
+                json.dump(
+                    {
+                        "target": "obs-loki",
+                        "timestamp": 1798761600,
+                        "last_success_timestamp": 1798761600,
+                        "status": "ok",
+                        "exit_code": 0,
+                        "duration_seconds": 9,
+                        "total_bytes": 1048576,
+                        "data_added_bytes": 4096,
+                        "snapshot_count": 12,
+                        "message": "ok",
+                    },
+                    fh,
+                )
+            prev_bdir = api.CONFIG["backup_dir"]
+            prev_sul = api.CONFIG["sulion_url"]
+            prev_vm = api.CONFIG["vm_url"]
+            sul_srv = api.ThreadingHTTPServer(("127.0.0.1", 0), FakeSulion)
+            api.CONFIG["backup_dir"] = bdir
+            api.CONFIG["sulion_url"] = f"http://127.0.0.1:{sul_srv.server_address[1]}"
+            api.CONFIG["vm_url"] = "http://127.0.0.1:1"
+            api.CONFIG["audit_log"] = os.path.join(td, "audit.jsonl")
+            server = api.ThreadingHTTPServer(("127.0.0.1", 0), api.ConsoleApiHandler)
+            threading.Thread(target=sul_srv.serve_forever, daemon=True).start()
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                # Unified /api/backups returns restic + sulion + trust + house-sensors
+                with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/api/backups") as r:
+                    self.assertEqual(r.status, 200)
+                    bdata = json.loads(r.read())
+                self.assertEqual(bdata["bandwidth_cap_mbps"], 10)
+                by_id = {t["id"]: t for t in bdata["targets"]}
+                self.assertEqual(by_id["obs-loki"]["status"], "ok")
+                self.assertEqual(by_id["obs-loki"]["snapshot_count"], 12)
+                self.assertEqual(by_id["sulion"]["status"], "ok")
+                self.assertIn("42 archived", by_id["sulion"]["detail"])
+                self.assertIn("trust-secrets", by_id)
+                self.assertIn("house-sensors-raw", by_id)
+
+                # Trigger sulion run + verify
+                for ep in ("/api/backups/run", "/api/backups/verify"):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{server.server_address[1]}{ep}",
+                        data=json.dumps({"target": "sulion"}).encode(),
+                        headers={"Content-Type": "application/json", "x-actor": "chris"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req) as r:
+                        self.assertTrue(json.loads(r.read())["ok"])
+                self.assertEqual(sulion_calls, ["/api/admin/archive/run", "/api/admin/archive/verify"])
+
+                # Reject unknown backup target
+                req_bad = urllib.request.Request(
+                    f"http://127.0.0.1:{server.server_address[1]}/api/backups/run",
+                    data=json.dumps({"target": "bogus;rm"}).encode(),
+                    headers={"Content-Type": "application/json", "x-actor": "chris"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_bad)
+                self.assertEqual(ctx.exception.code, 400)
+
+                # /api/network degrades cleanly when VM unreachable
+                with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/api/network") as r:
+                    self.assertEqual(r.status, 200)
+                    ndata = json.loads(r.read())
+                self.assertIn("wireguard", ndata)
+                self.assertIn("suricata", ndata)
+                self.assertIn("flows_24h", ndata)
+            finally:
+                api.CONFIG["backup_dir"] = prev_bdir
+                api.CONFIG["sulion_url"] = prev_sul
+                api.CONFIG["vm_url"] = prev_vm
+                server.shutdown()
+                server.server_close()
+                sul_srv.shutdown()
+                sul_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

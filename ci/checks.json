@@ -23,6 +23,7 @@
         "hosts/nas/hardening.nix",
         "hosts/nas/alert-rules.nix",
         "hosts/nas/observability.nix",
+        "hosts/nas/backup.nix",
         "hosts/nas/samba.nix",
         "hosts/nas/storage.nix",
         "hosts/nas/configuration.nix",

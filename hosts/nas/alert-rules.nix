@@ -443,6 +443,68 @@ let
           }
         ];
       }
+      {
+        name = "nas-backups";
+        interval = "5m";
+        rules = [
+          {
+            alert = "NasBackupFailed";
+            expr = "nas_backup_last_exit_code != 0";
+            "for" = "15m";
+            labels = {
+              severity = "warning";
+              component = "backup";
+              host = "nas";
+            };
+            annotations = {
+              summary = "NAS backup target {{ $labels.target }} failed";
+              description = "Last run of restic backup target {{ $labels.target }} exited {{ $value }}. Check journalctl -u nas-backup-{{ $labels.target }}.";
+            };
+          }
+          {
+            alert = "NasLokiBackupStale";
+            expr = ''nas_backup_last_success_timestamp_seconds{target="obs-loki"} > 0 and (time() - nas_backup_last_success_timestamp_seconds{target="obs-loki"}) > 86400'';
+            "for" = "1h";
+            labels = {
+              severity = "warning";
+              component = "backup";
+              host = "nas";
+            };
+            annotations = {
+              summary = "Loki forensic log backup has not succeeded in >24h";
+              description = "obs-loki runs every 6h; last successful restic snapshot is more than 24 hours old.";
+            };
+          }
+          {
+            alert = "NasBackupStale";
+            expr = ''nas_backup_last_success_timestamp_seconds{target=~"pg-broker|pg-quality|obs-metrics|ops-meta|music"} > 0 and (time() - nas_backup_last_success_timestamp_seconds{target=~"pg-broker|pg-quality|obs-metrics|ops-meta|music"}) > (10 * 86400)'';
+            "for" = "2h";
+            labels = {
+              severity = "warning";
+              component = "backup";
+              host = "nas";
+            };
+            annotations = {
+              summary = "NAS backup target {{ $labels.target }} is stale (>10d)";
+              description = "Last successful restic backup for {{ $labels.target }} is older than 10 days.";
+            };
+          }
+          {
+            alert = "TrustSecretBackupFailed";
+            expr = "trust_secret_backup_last_exit_code != 0";
+            "for" = "15m";
+            labels = {
+              severity = "warning";
+              component = "backup";
+              host = "trust";
+            };
+            annotations = {
+              summary = "ahara-trust secret store S3 backup failed";
+              description = "trust-secret-backup.service exited {{ $value }} on ahara-trust.";
+            };
+          }
+        ];
+      }
     ];
   };
 

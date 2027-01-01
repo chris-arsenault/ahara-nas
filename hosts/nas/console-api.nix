@@ -44,6 +44,8 @@ in
         "NAS_KUBECONFIG=/etc/rancher/k3s/k3s.yaml"
         "NAS_TOPOLOGY_FILE=${topoJson}"
         "NAS_PG_PORT=${toString site.postgres.port}"
+        "NAS_BACKUP_REPO=s3:https://s3.${site.aws.region}.amazonaws.com/${site.aws.backupsBucket}/restic"
+        "NAS_SULION_URL=http://127.0.0.1:30080"
       ];
       Restart = "on-failure";
       RestartSec = "5s";

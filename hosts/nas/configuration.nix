@@ -20,6 +20,7 @@
     ./postgres.nix
     ./k3s.nix
     ./observability.nix
+    ./backup.nix
     ./console-api.nix
     ./deployment.nix
   ];

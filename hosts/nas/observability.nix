@@ -106,7 +106,7 @@ let
     limits_config = {
       allow_structured_metadata = true;
       discover_log_levels = true;
-      retention_period = "168h";
+      retention_period = "720h";
       volume_enabled = true;
     };
     pattern_ingester.enabled = true;
@@ -623,6 +623,14 @@ let
         "nas-update.timer",
         "nix-gc.timer",
         "ahara-enroll.timer",
+        "pg-prune-engineering-quality.timer",
+        "nas-backup-obs-loki.timer",
+        "nas-backup-pg-broker.timer",
+        "nas-backup-pg-quality.timer",
+        "nas-backup-obs-metrics.timer",
+        "nas-backup-ops-meta.timer",
+        "nas-backup-music.timer",
+        "nas-backup-prune.timer",
     ]
     CERTS = {
         "wildcard": "${site.tls.certificate}",
@@ -811,6 +819,24 @@ let
     except Exception:
         lines.append("nas_update_rollback_total 0")
         lines.append("nas_update_quarantined 0")
+
+    # 6. Unified restic backup per-target telemetry
+    backup_dir = "/var/lib/ahara-nas/backups"
+    if os.path.isdir(backup_dir):
+        for fname in sorted(os.listdir(backup_dir)):
+            if not fname.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(backup_dir, fname), "r") as bf:
+                    b = json.load(bf)
+                t = esc(b.get("target") or fname[:-5])
+                lines.append(f'nas_backup_last_run_timestamp_seconds{{target="{t}"}} {int(b.get("timestamp", 0))}')
+                lines.append(f'nas_backup_last_success_timestamp_seconds{{target="{t}"}} {int(b.get("last_success_timestamp", 0))}')
+                lines.append(f'nas_backup_last_exit_code{{target="{t}"}} {int(b.get("exit_code", 1))}')
+                lines.append(f'nas_backup_latest_bytes{{target="{t}"}} {int(b.get("total_bytes", 0))}')
+                lines.append(f'nas_backup_snapshot_count{{target="{t}"}} {int(b.get("snapshot_count", 0))}')
+            except Exception:
+                continue
 
     os.makedirs(os.path.dirname(OUT_FILE), exist_ok=True)
     tmp = f"{OUT_FILE}.tmp.{os.getpid()}"

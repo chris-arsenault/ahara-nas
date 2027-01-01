@@ -54,6 +54,7 @@ in
             ../hosts/nas/postgres.nix
             ../hosts/nas/k3s.nix
             ../hosts/nas/observability.nix
+            ../hosts/nas/backup.nix
             ../hosts/nas/console-api.nix
             ../hosts/nas/deployment.nix
           ];

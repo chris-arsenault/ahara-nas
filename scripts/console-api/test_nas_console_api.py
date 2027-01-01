@@ -339,6 +339,66 @@ class TestParsersAndApi(unittest.TestCase):
                 sul_srv.shutdown()
                 sul_srv.server_close()
 
+    def test_loki_logs_endpoints(self):
+        class FakeLoki(api.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/loki/api/v1/label/unit/values"):
+                    body = {"status": "success", "data": ["nas-backup-obs-loki.service", "nas-update.service"]}
+                elif self.path.startswith("/loki/api/v1/label/"):
+                    body = {"status": "success", "data": ["ahara-nas"]}
+                elif self.path.startswith("/loki/api/v1/query_range"):
+                    body = {
+                        "status": "success",
+                        "data": {
+                            "result": [
+                                {
+                                    "stream": {"host": "ahara-nas", "unit": "nas-backup-obs-loki.service", "level": "err"},
+                                    "values": [
+                                        ["1798780000000000000", "line one"],
+                                        ["1798780005000000000", "line two"],
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+        loki_srv = api.ThreadingHTTPServer(("127.0.0.1", 0), FakeLoki)
+        prev_loki = api.CONFIG["loki_url"]
+        api.CONFIG["loki_url"] = f"http://127.0.0.1:{loki_srv.server_address[1]}"
+        server = api.ThreadingHTTPServer(("127.0.0.1", 0), api.ConsoleApiHandler)
+        threading.Thread(target=loki_srv.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/api/logs/labels") as r:
+                ldata = json.loads(r.read())
+            self.assertTrue(ldata["available"])
+            self.assertIn("nas-backup-obs-loki.service", ldata["labels"]["unit"])
+
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{server.server_address[1]}/api/logs/query?query=%7Bhost%3D%22ahara-nas%22%7D&limit=10"
+            ) as r:
+                qdata = json.loads(r.read())
+            self.assertEqual(qdata["count"], 2)
+            self.assertEqual(qdata["entries"][0]["line"], "line two")
+            self.assertEqual(qdata["entries"][0]["labels"]["unit"], "nas-backup-obs-loki.service")
+        finally:
+            api.CONFIG["loki_url"] = prev_loki
+            server.shutdown()
+            server.server_close()
+            loki_srv.shutdown()
+            loki_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,6 +54,7 @@ let
   backupCli = pkgs.writeShellApplication {
     name = "nas-backup";
     runtimeInputs = with pkgs; [
+      awscli2
       coreutils
       curl
       gawk
@@ -140,7 +141,31 @@ let
         export RESTIC_PASSWORD_FILE="$pw_file"
       }
 
+      ensure_aws_credentials() {
+        case "$RESTIC_REPOSITORY" in
+          s3:*)
+            if [ -n "''${AWS_ACCESS_KEY_ID:-}" ] && [ -n "''${AWS_SECRET_ACCESS_KEY:-}" ] && [ "''${1:-}" != "--force" ]; then
+              return 0
+            fi
+            local creds_env
+            creds_env="$(aws configure export-credentials --format env-no-export)"
+            while IFS='=' read -r k v; do
+              case "$k" in
+                AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)
+                  export "$k=$v"
+                  ;;
+              esac
+            done <<< "$creds_env"
+            if [ -z "''${AWS_ACCESS_KEY_ID:-}" ] || [ -z "''${AWS_SECRET_ACCESS_KEY:-}" ]; then
+              echo "ERROR: aws configure export-credentials did not return AWS credentials" >&2
+              return 1
+            fi
+            ;;
+        esac
+      }
+
       ensure_repo_initialized() {
+        ensure_aws_credentials
         if ! restic snapshots --latest 1 >/dev/null 2>&1; then
           echo "nas-backup: initializing restic repository $RESTIC_REPOSITORY"
           restic init
@@ -203,13 +228,39 @@ let
       run_restic_dir() {
         local target="$1" dir="$2"
         local out_json="$TMP_WORK/restic-$target.jsonl"
-        restic backup \
-          --tag "$target" \
-          --host "${site.host.name}" \
-          --limit-upload "$LIMIT_UPLOAD" \
-          --json \
-          "$dir" > "$out_json"
-        parse_restic_summary "$out_json"
+        local attempt=1 max_attempts=12 rc=0 t0 t1 elapsed
+        while [ "$attempt" -le "$max_attempts" ]; do
+          t0="$(date +%s)"
+          set +e
+          restic backup \
+            --tag "$target" \
+            --host "${site.host.name}" \
+            --limit-upload "$LIMIT_UPLOAD" \
+            --json \
+            "$dir" > "$out_json"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            parse_restic_summary "$out_json"
+            return 0
+          fi
+          t1="$(date +%s)"
+          elapsed=$((t1 - t0))
+          # If an initial multi-hour seed (e.g., music at 10 Mbps) outlives a 1h
+          # STS session token, refresh Roles Anywhere credentials and resume.
+          if [ "$elapsed" -ge 2400 ] && [ "$attempt" -lt "$max_attempts" ]; then
+            case "$RESTIC_REPOSITORY" in
+              s3:*)
+                echo "nas-backup[$target]: refreshing STS credentials after ''${elapsed}s (attempt $((attempt + 1))/$max_attempts)" >&2
+                ensure_aws_credentials --force || return "$rc"
+                attempt=$((attempt + 1))
+                continue
+                ;;
+            esac
+          fi
+          return "$rc"
+        done
+        return "$rc"
       }
 
       run_target_locked() {
@@ -366,6 +417,7 @@ let
           ;;
         snapshots)
           ensure_password_file
+          ensure_aws_credentials
           if [ -n "''${2:-}" ]; then
             restic snapshots --tag "$2"
           else
@@ -427,6 +479,7 @@ let
         // lib.optionalAttrs (mountGuard != null) {
           ConditionPathIsMountPoint = mountGuard;
         };
+        path = [ pkgs.bash ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${lib.getExe backupCli} run ${target}";
@@ -437,7 +490,6 @@ let
             "HOME=/tmp"
             "AWS_CONFIG_FILE=${awsConfig}"
           ];
-          Path = [ pkgs.bash ];
           LoadCredential = [ "ahara-identity-key:${id.key}" ];
           PrivateTmp = true;
           NoNewPrivileges = true;
@@ -523,6 +575,7 @@ in
         after = [ "network-online.target" ];
         wants = [ "network-online.target" ];
         unitConfig.ConditionPathExists = id.certificate;
+        path = [ pkgs.bash ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${lib.getExe backupCli} forget";
@@ -533,7 +586,6 @@ in
             "HOME=/tmp"
             "AWS_CONFIG_FILE=${awsConfig}"
           ];
-          Path = [ pkgs.bash ];
           LoadCredential = [ "ahara-identity-key:${id.key}" ];
           PrivateTmp = true;
           NoNewPrivileges = true;

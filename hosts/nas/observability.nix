@@ -1149,6 +1149,7 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
+    path = [ pkgs.bash ];
     serviceConfig = {
       Type = "simple";
       ExecStart = "${pkgs.python3}/bin/python3 ${alertSesBridgeScript}";
@@ -1161,7 +1162,6 @@ in
         "AWS_REGION=${aws.region}"
         "IDENTITY_CERT=${id.certificate}"
       ];
-      Path = [ pkgs.bash ];
       ReadOnlyPaths = [ "-${id.dir}" ];
       Restart = "on-failure";
       RestartSec = "5s";
@@ -1178,6 +1178,7 @@ in
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     unitConfig.ConditionPathExists = id.certificate;
+    path = [ pkgs.bash ];
     serviceConfig = {
       Type = "oneshot";
       ExecStart = lib.getExe heartbeatScript;
@@ -1185,7 +1186,6 @@ in
         "HOME=/tmp"
         "AWS_CONFIG_FILE=${awsConfig}"
       ];
-      Path = [ pkgs.bash ];
       LoadCredential = [ "ahara-identity-key:${id.key}" ];
       NoNewPrivileges = true;
       PrivateTmp = true;

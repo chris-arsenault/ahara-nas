@@ -35,6 +35,7 @@ CONFIG = {
     "vm_url": os.environ.get("NAS_VM_URL", "http://127.0.0.1:8428"),
     "vmalert_url": os.environ.get("NAS_VMALERT_URL", "http://127.0.0.1:8880"),
     "alertmanager_url": os.environ.get("NAS_ALERTMANAGER_URL", "http://127.0.0.1:9093"),
+    "loki_url": os.environ.get("NAS_LOKI_URL", "http://127.0.0.1:3100"),
     "kubeconfig": os.environ.get("NAS_KUBECONFIG", "/etc/rancher/k3s/k3s.yaml"),
     "audit_log": os.environ.get("NAS_AUDIT_LOG", "/var/lib/ahara-nas/console-audit.jsonl"),
     "backup_state": os.environ.get("NAS_BACKUP_STATE", "/var/lib/ahara-nas/last-backup.json"),
@@ -1257,6 +1258,60 @@ def get_network_data() -> dict[str, Any]:
     }
 
 
+def get_logs_labels() -> dict[str, Any]:
+    loki = CONFIG["loki_url"]
+    out: dict[str, list[str]] = {}
+    ok = False
+    for label in ("unit", "host", "job", "level", "service_name", "source"):
+        st, doc = http_json(f"{loki}/loki/api/v1/label/{label}/values", timeout=5)
+        if st == 200 and isinstance(doc, dict) and doc.get("status") == "success":
+            ok = True
+            vals = doc.get("data") or []
+            out[label] = sorted(str(v) for v in vals if v)
+        else:
+            out[label] = []
+    return {"available": ok, "labels": out}
+
+
+def query_loki_logs(
+    query: str,
+    start_ns: int,
+    end_ns: int,
+    limit: int = 200,
+    direction: str = "backward",
+) -> tuple[int, dict[str, Any]]:
+    q = query.strip()
+    if not q or len(q) > 2000:
+        return 400, {"error": "query must be 1..2000 characters"}
+    limit = max(1, min(500, limit))
+    direction = "forward" if direction == "forward" else "backward"
+    params = urllib.parse.urlencode(
+        {
+            "query": q,
+            "start": str(start_ns),
+            "end": str(end_ns),
+            "limit": str(limit),
+            "direction": direction,
+        }
+    )
+    st, doc = http_json(f"{CONFIG['loki_url']}/loki/api/v1/query_range?{params}", timeout=12)
+    if st != 200 or not isinstance(doc, dict):
+        return st, {"error": (doc or {}).get("error", "Loki query failed") if isinstance(doc, dict) else str(doc), "entries": []}
+    entries: list[dict[str, Any]] = []
+    for stream_obj in doc.get("data", {}).get("result", []):
+        labels = stream_obj.get("stream") or {}
+        for item in stream_obj.get("values") or []:
+            if len(item) >= 2:
+                ts_ns = str(item[0])
+                try:
+                    ts_ms = int(ts_ns) // 1_000_000
+                except Exception:
+                    ts_ms = 0
+                entries.append({"ts_ns": ts_ns, "ts_ms": ts_ms, "line": str(item[1]), "labels": labels})
+    entries.sort(key=lambda e: e["ts_ns"], reverse=(direction == "backward"))
+    return 200, {"query": q, "count": len(entries), "entries": entries[:limit]}
+
+
 def get_alerts_data() -> dict[str, Any]:
     st_a, alerts = http_json(f"{CONFIG['alertmanager_url']}/api/v2/alerts?silenced=true&inhibited=true&active=true")
     st_s, silences = http_json(f"{CONFIG['alertmanager_url']}/api/v2/silences")
@@ -1479,6 +1534,26 @@ class ConsoleApiHandler(BaseHTTPRequestHandler):
             self._send_json(200, get_backups_data())
         elif path == "/api/network":
             self._send_json(200, get_network_data())
+        elif path == "/api/logs/labels":
+            self._send_json(200, get_logs_labels())
+        elif path == "/api/logs/query":
+            q = (qs.get("query") or ['{host="ahara-nas"}'])[0]
+            now_ns = int(time.time() * 1e9)
+            try:
+                start_sec = int((qs.get("start") or [str(int(time.time()) - 3600)])[0])
+                end_sec = int((qs.get("end") or [str(int(time.time()))])[0])
+                start_ns = start_sec * 1_000_000_000 if start_sec < 10**12 else start_sec
+                end_ns = end_sec * 1_000_000_000 if end_sec < 10**12 else end_sec
+            except ValueError:
+                start_ns = now_ns - 3600 * 1_000_000_000
+                end_ns = now_ns
+            try:
+                limit = int((qs.get("limit") or ["200"])[0])
+            except ValueError:
+                limit = 200
+            direction = (qs.get("direction") or ["backward"])[0]
+            st, data = query_loki_logs(q, start_ns, end_ns, limit=limit, direction=direction)
+            self._send_json(st, data)
         elif path == "/api/alerts":
             self._send_json(200, get_alerts_data())
         elif path == "/api/audit":

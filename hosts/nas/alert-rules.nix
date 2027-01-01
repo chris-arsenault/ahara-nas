@@ -119,7 +119,7 @@ let
           }
           {
             alert = "SmartMediaErrors";
-            expr = ''smartctl_device_attribute{attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector|Offline_Uncorrectable",attribute_value_type="raw"} > 0'';
+            expr = ''smartctl_device_attribute{attribute_name=~"Current_Pending_Sector|Offline_Uncorrectable",attribute_value_type="raw"} > 0 or increase(smartctl_device_attribute{attribute_name="Reallocated_Sector_Ct",attribute_value_type="raw"}[24h]) > 0'';
             "for" = "5m";
             labels = {
               severity = "critical";
@@ -127,8 +127,22 @@ let
               host = "nas";
             };
             annotations = {
-              summary = "SMART bad sectors on {{ $labels.device }}";
-              description = "Drive {{ $labels.device }} reports {{ $value }} for {{ $labels.attribute_name }}.";
+              summary = "Active SMART media errors on {{ $labels.device }}";
+              description = "Drive {{ $labels.device }} reports pending/uncorrectable sectors or actively increasing reallocated sectors ({{ $labels.attribute_name }}={{ $value }}).";
+            };
+          }
+          {
+            alert = "SmartReallocatedSectorsHigh";
+            expr = ''smartctl_device_attribute{attribute_name="Reallocated_Sector_Ct",attribute_value_type="raw"} >= 20'';
+            "for" = "1h";
+            labels = {
+              severity = "warning";
+              component = "disk";
+              host = "nas";
+            };
+            annotations = {
+              summary = "Elevated reallocated sectors on {{ $labels.device }} ({{ $value }})";
+              description = "Drive {{ $labels.device }} has accumulated {{ $value }} reallocated sectors. Plan replacement if continuing to grow.";
             };
           }
           {
@@ -209,7 +223,7 @@ let
         rules = [
           {
             alert = "IpmiSensorCritical";
-            expr = "ipmi_sensor_state == 2";
+            expr = ''ipmi_sensor_state{name!="Chassis Intru",type!="Physical Security"} == 2'';
             "for" = "2m";
             labels = {
               severity = "critical";

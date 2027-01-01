@@ -129,6 +129,8 @@ in
               exit 0
             fi
             psql -d ahara_engineering_quality -v ON_ERROR_STOP=1 <<'SQL'
+            DROP TABLE IF EXISTS quality_scan_source;
+            DROP TABLE IF EXISTS quality_source;
             DO $$
             BEGIN
               IF to_regclass('public.quality_scan') IS NULL THEN

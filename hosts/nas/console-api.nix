@@ -41,6 +41,7 @@ in
         "NAS_VM_URL=http://127.0.0.1:${toString obs.victoriametricsPort}"
         "NAS_VMALERT_URL=http://127.0.0.1:${toString obs.vmalertPort}"
         "NAS_ALERTMANAGER_URL=http://127.0.0.1:${toString obs.alertmanagerPort}"
+        "NAS_LOKI_URL=http://127.0.0.1:${toString obs.lokiPort}"
         "NAS_KUBECONFIG=/etc/rancher/k3s/k3s.yaml"
         "NAS_TOPOLOGY_FILE=${topoJson}"
         "NAS_PG_PORT=${toString site.postgres.port}"

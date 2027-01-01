@@ -48,7 +48,9 @@ let
       age
       awscli2
       coreutils
+      curl
       findutils
+      gnugrep
       gnutar
       gzip
       postgresql_18
@@ -123,6 +125,32 @@ let
           "$end_ts" "$code" "$msg" > "$state_file"
         exit "$code"
       }
+
+      # Sync the public age encryption recipient (`age1...`) from ahara-trust
+      # over mTLS using this appliance's enrolled machine identity. The matching
+      # private decryption key stays on ahara-trust (backed up to S3 by
+      # trust-secret-backup) and never enters ahara-nas.
+      id_ca="${id.authority}"
+      id_cert="${id.certificate}"
+      id_key=""
+      if [ -n "''${CREDENTIALS_DIRECTORY:-}" ] && [ -r "$CREDENTIALS_DIRECTORY/ahara-identity-key" ]; then
+        id_key="$CREDENTIALS_DIRECTORY/ahara-identity-key"
+      elif [ -r "${id.key}" ]; then
+        id_key="${id.key}"
+      fi
+      if [ -z "''${NAS_BACKUP_SKIP_TRUST_FETCH:-}" ] && [ -r "$id_ca" ] && [ -r "$id_cert" ] && [ -n "$id_key" ]; then
+        fetched_pub=$(curl -sf --max-time 10 \
+          --cacert "$id_ca" --cert "$id_cert" --key "$id_key" \
+          "${site.tls.authorityUrl}/secrets/nas-backup-age-recipient" 2>/dev/null | tr -d '\r' || true)
+        if printf '%s\n' "$fetched_pub" | grep -Eq '^age1[0-9a-z]+$'; then
+          tmp_recip="$recipients_file.tmp.$$"
+          printf '%s\n' "$fetched_pub" > "$tmp_recip"
+          chmod 0644 "$tmp_recip"
+          mv -f "$tmp_recip" "$recipients_file"
+        else
+          echo "nas-backup: warning: could not fetch valid age recipient from ahara-trust; using cached $recipients_file if present" >&2
+        fi
+      fi
 
       if [ ! -s "$recipients_file" ]; then
         fail_and_record 2 "missing age public recipients file $recipients_file (refusing unencrypted backup)"

@@ -1,4 +1,6 @@
 # Runs the flake checks inside a nix container so CI needs no nix installer.
+# CI builds the `source` stage and executes ci/checks.json with /dev/kvm;
+# `evaluate` and `test` remain available for local docker builds.
 # Build context is an explicit allowlist of what the flake reads.
 FROM docker.io/nixos/nix:2.31.2 AS source
 WORKDIR /src

@@ -156,221 +156,216 @@ pkgs.testers.runNixOSTest {
     };
 
   testScript = ''
-        start_all()
-        nas.wait_for_unit("multi-user.target")
+    start_all()
+    nas.wait_for_unit("multi-user.target")
 
-        with subtest("1. interface renamed by MAC and firewall source-pinned"):
-            nas.wait_until_succeeds("ip link show lan0")
-            nas.wait_until_succeeds("ip -4 addr show lan0 | grep -qF 'inet 192.168.66.3/24'")
-            nas.succeed("ip route show default | grep -q 'via 192.168.66.1'")
-            # Bind gateway IP on lo so nas-health-check ping succeeds without a 2nd VM.
-            nas.succeed("ip addr add 192.168.66.1/32 dev lo")
-            nas.succeed(
-                "nft list ruleset | grep -F 'nas:ssh-admin' | "
-                "grep -qF 'ip saddr 192.168.67.2 tcp dport 22'"
-            )
-            nas.succeed(
-                "nft list ruleset | grep -F 'nas:console-api' | "
-                "grep -qF 'ip saddr 192.168.67.2 tcp dport 8440'"
-            )
-            nas.fail(
-                "nft list ruleset | grep -F 'nas:ssh-admin' | grep -qF '192.168.65.0/24'"
-            )
-            nas.succeed(
-                "nft list ruleset | grep -F 'nas:sulion-node' | "
-                "grep -qF 'ip saddr 192.168.66.4 tcp dport 30081'"
-            )
-            nas.succeed("nft list ruleset | grep -qF 'nas:smb'")
-            nas.succeed("nft list ruleset | grep -qF 'nas:postgres'")
-            nas.succeed("nft list ruleset | grep -qF 'nas:k3s-api'")
+    with subtest("1. interface renamed by MAC and firewall source-pinned"):
+        nas.wait_until_succeeds("ip link show lan0")
+        nas.wait_until_succeeds("ip -4 addr show lan0 | grep -qF 'inet 192.168.66.3/24'")
+        nas.succeed("ip route show default | grep -q 'via 192.168.66.1'")
+        # Bind gateway IP on lo so nas-health-check ping succeeds without a 2nd VM.
+        nas.succeed("ip addr add 192.168.66.1/32 dev lo")
+        nas.succeed(
+            "nft list ruleset | grep -F 'nas:ssh-admin' | "
+            "grep -qF 'ip saddr 192.168.67.2 tcp dport 22'"
+        )
+        nas.succeed(
+            "nft list ruleset | grep -F 'nas:console-api' | "
+            "grep -qF 'ip saddr 192.168.67.2 tcp dport 8440'"
+        )
+        nas.fail(
+            "nft list ruleset | grep -F 'nas:ssh-admin' | grep -qF '192.168.65.0/24'"
+        )
+        nas.succeed(
+            "nft list ruleset | grep -F 'nas:sulion-node' | "
+            "grep -qF 'ip saddr 192.168.66.4 tcp dport 30081'"
+        )
+        nas.succeed("nft list ruleset | grep -qF 'nas:smb'")
+        nas.succeed("nft list ruleset | grep -qF 'nas:postgres'")
+        nas.succeed("nft list ruleset | grep -qF 'nas:k3s-api'")
 
-        with subtest("2. missing dataset failure safety: no boot-disk init, SSH stays up"):
-            for mp in ["postgres", "sulion", "observability", "shares", "k3s"]:
-                nas.fail(f"mountpoint -q /mnt/data/{mp}")
-            for svc in [
-                "postgresql.service",
-                "samba-smbd.service",
-                "influxdb2.service",
-                "victoriametrics.service",
-                "loki.service",
-                "tempo.service",
-                "alloy.service",
-                "k3s.service",
-            ]:
-                nas.fail(f"systemctl is-active {svc}")
-            nas.fail("test -e /mnt/data/postgres/18/PG_VERSION")
-            nas.fail("test -e /mnt/data/observability/influxdb")
-            nas.succeed("systemctl is-active sshd.service")
+    with subtest("2. missing dataset failure safety: no boot-disk init, SSH stays up"):
+        for mp in ["postgres", "sulion", "observability", "shares", "k3s"]:
+            nas.fail(f"mountpoint -q /mnt/data/{mp}")
+        for svc in [
+            "postgresql.service",
+            "samba-smbd.service",
+            "influxdb2.service",
+            "victoriametrics.service",
+            "loki.service",
+            "tempo.service",
+            "alloy.service",
+            "k3s.service",
+        ]:
+            nas.fail(f"systemctl is-active {svc}")
+        nas.fail("test -e /mnt/data/postgres/18/PG_VERSION")
+        nas.fail("test -e /mnt/data/observability/influxdb")
+        nas.succeed("systemctl is-active sshd.service")
 
-        with subtest("3. mount datasets and bring up PG 18, Samba, Observability, Nginx, and K3s"):
-            nas.succeed("""
-              mkfs.ext4 -F -L nasdata /dev/vdb
-              mkdir -p /mnt/data-backing
-              mount -o acl /dev/vdb /mnt/data-backing
-              mkdir -p /mnt/data-backing/{postgres,sulion,observability,shares,shares-music,shares-installers,shares-scratch,k3s,k3s-pvc}
-              mkdir -p /mnt/data/{postgres,sulion,observability,shares,k3s}
-              mount --bind /mnt/data-backing/postgres /mnt/data/postgres
-              mount --bind /mnt/data-backing/sulion /mnt/data/sulion
-              mount --bind /mnt/data-backing/observability /mnt/data/observability
-              chown observability:observability /mnt/data/observability
-              chmod 0755 /mnt/data/observability
-              mount --bind /mnt/data-backing/shares /mnt/data/shares
-              mkdir -p /mnt/data/shares/{music,installers,scratch}
-              mount --bind /mnt/data-backing/shares-music /mnt/data/shares/music
-              mount --bind /mnt/data-backing/shares-installers /mnt/data/shares/installers
-              mount --bind /mnt/data-backing/shares-scratch /mnt/data/shares/scratch
-              mount --bind /mnt/data-backing/k3s /mnt/data/k3s
-              mkdir -p /mnt/data/k3s/pvc
-              mount --bind /mnt/data-backing/k3s-pvc /mnt/data/k3s/pvc
-              chown -R share:share /mnt/data/shares/{music,installers,scratch}
-              chmod 2775 /mnt/data/shares/{music,installers,scratch}
-            """)
-            # Start PostgreSQL 18 first so initdb does not contend with other units under TCG.
-            nas.succeed("systemctl start postgresql.service")
-            nas.wait_for_unit("postgresql.service")
-            nas.wait_until_succeeds("pg_isready -h 127.0.0.1 -p 5432")
-            ver = nas.succeed("su - postgres -c \"psql -Atq -c 'SHOW server_version_num;'\"").strip()
-            assert int(ver) >= 180000, f"expected PG 18+, got {ver}"
+    with subtest("3. mount datasets and bring up PG 18, Samba, Observability, Nginx, and K3s"):
+        nas.succeed("""
+          mkfs.ext4 -F -L nasdata /dev/vdb
+          mkdir -p /mnt/data-backing
+          mount -o acl /dev/vdb /mnt/data-backing
+          mkdir -p /mnt/data-backing/{postgres,sulion,observability,shares,shares-music,shares-installers,shares-scratch,k3s,k3s-pvc}
+          mkdir -p /mnt/data/{postgres,sulion,observability,shares,k3s}
+          mount --bind /mnt/data-backing/postgres /mnt/data/postgres
+          mount --bind /mnt/data-backing/sulion /mnt/data/sulion
+          mount --bind /mnt/data-backing/observability /mnt/data/observability
+          chown observability:observability /mnt/data/observability
+          chmod 0755 /mnt/data/observability
+          mount --bind /mnt/data-backing/shares /mnt/data/shares
+          mkdir -p /mnt/data/shares/{music,installers,scratch}
+          mount --bind /mnt/data-backing/shares-music /mnt/data/shares/music
+          mount --bind /mnt/data-backing/shares-installers /mnt/data/shares/installers
+          mount --bind /mnt/data-backing/shares-scratch /mnt/data/shares/scratch
+          mount --bind /mnt/data-backing/k3s /mnt/data/k3s
+          mkdir -p /mnt/data/k3s/pvc
+          mount --bind /mnt/data-backing/k3s-pvc /mnt/data/k3s/pvc
+          chown -R share:share /mnt/data/shares/{music,installers,scratch}
+          chmod 2775 /mnt/data/shares/{music,installers,scratch}
+        """)
+        # Start PostgreSQL 18 first so initdb does not contend with other units under TCG.
+        nas.succeed("systemctl start postgresql.service")
+        nas.wait_for_unit("postgresql.service")
+        nas.wait_until_succeeds("pg_isready -h 127.0.0.1 -p 5432")
+        ver = nas.succeed("su - postgres -c \"psql -Atq -c 'SHOW server_version_num;'\"").strip()
+        assert int(ver) >= 180000, f"expected PG 18+, got {ver}"
 
-            nas.succeed(
-                "systemctl start samba-smbd.service "
-                "influxdb2.service victoriametrics.service vmagent.service vmalert.service "
-                "alertmanager.service loki.service tempo.service alloy.service "
-                "prometheus-postgres-exporter.service k3s.service"
-            )
-            for svc in [
-                "samba-smbd.service",
-                "influxdb2.service",
-                "victoriametrics.service",
-                "vmagent.service",
-                "vmalert.service",
-                "alertmanager.service",
-                "nas-alert-ses-bridge.service",
-                "nas-console-api.service",
-                "loki.service",
-                "tempo.service",
-                "alloy.service",
-                "nginx.service",
-                "k3s.service",
-            ]:
-                nas.wait_for_unit(svc)
+        nas.succeed(
+            "systemctl start samba-smbd.service "
+            "influxdb2.service victoriametrics.service vmagent.service vmalert.service "
+            "alertmanager.service loki.service tempo.service alloy.service "
+            "prometheus-postgres-exporter.service k3s.service"
+        )
+        for svc in [
+            "samba-smbd.service",
+            "influxdb2.service",
+            "victoriametrics.service",
+            "vmagent.service",
+            "vmalert.service",
+            "alertmanager.service",
+            "nas-alert-ses-bridge.service",
+            "nas-console-api.service",
+            "loki.service",
+            "tempo.service",
+            "alloy.service",
+            "nginx.service",
+            "k3s.service",
+        ]:
+            nas.wait_for_unit(svc)
 
-        with subtest("4. Nginx TLS & mTLS (:8440) client-cert boundaries"):
-            nas.wait_until_succeeds("curl -skf https://192.168.66.3/healthz | grep -qxF 'ok'", timeout=30)
-            nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-nas-tls/wildcard.crt")
-            nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-nas-tls/wildcard.key")
-            nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-identity/authority.pem")
-            nas.fail("systemctl list-units --all | grep -q acme")
+    with subtest("4. Nginx TLS & mTLS (:8440) client-cert boundaries"):
+        nas.wait_until_succeeds("curl -skf https://192.168.66.3/healthz | grep -qxF 'ok'", timeout=30)
+        nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-nas-tls/wildcard.crt")
+        nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-nas-tls/wildcard.key")
+        nas.succeed("runuser -u nginx -- test -r /var/lib/ahara-identity/authority.pem")
+        nas.fail("systemctl list-units --all | grep -q acme")
 
-            # Console API backend must be loopback-only (never reachable on LAN IP)
-            nas.fail("curl -sf --max-time 3 http://192.168.66.3:9702/api/health")
+        # Console API backend must be loopback-only (never reachable on LAN IP)
+        nas.fail("curl -sf --max-time 3 http://192.168.66.3:9702/api/health")
 
-            # No client certificate -> 400
-            code = nas.succeed(
-                "curl -sk --max-time 5 -o /dev/null -w '%{http_code}' https://192.168.66.3:8440/api/health"
-            ).strip()
-            assert code == "400", f"expected 400 without client cert, got {code}"
+        # No client certificate -> 400
+        code = nas.succeed(
+            "curl -sk --max-time 5 -o /dev/null -w '%{http_code}' https://192.168.66.3:8440/api/health"
+        ).strip()
+        assert code == "400", f"expected 400 without client cert, got {code}"
 
-            # CA-signed client cert with wrong CN -> 403
-            code = nas.succeed(
-                "curl -sk --max-time 5 --cert /tmp/wrong-client.crt --key /tmp/wrong-client.key "
-                "-o /dev/null -w '%{http_code}' https://192.168.66.3:8440/api/health"
-            ).strip()
-            assert code == "403", f"expected 403 for wrong CN, got {code}"
+        # CA-signed client cert with wrong CN -> 403
+        code = nas.succeed(
+            "curl -sk --max-time 5 --cert /tmp/wrong-client.crt --key /tmp/wrong-client.key "
+            "-o /dev/null -w '%{http_code}' https://192.168.66.3:8440/api/health"
+        ).strip()
+        assert code == "403", f"expected 403 for wrong CN, got {code}"
 
-            # Authorized trust client cert -> 200 on health & overview
-            body = nas.succeed(
-                "curl -skf --max-time 10 --cert /tmp/trust-client.crt --key /tmp/trust-client.key "
-                "https://192.168.66.3:8440/api/overview"
-            )
-            assert '"boot_disk"' in body, body
+        # Authorized trust client cert -> 200 on health & overview
+        body = nas.succeed(
+            "curl -skf --max-time 10 --cert /tmp/trust-client.crt --key /tmp/trust-client.key "
+            "https://192.168.66.3:8440/api/overview"
+        )
+        assert '"boot_disk"' in body, body
 
-        with subtest("5. nas-backup fail-closed on missing recipients + real age encrypt/decrypt round-trip"):
-            # Must refuse unencrypted backup when recipients file is absent (exit 2)
-            status, _ = nas.execute("nas-backup 2>&1")
-            assert status == 2, f"expected exit 2 without recipients file, got {status}"
-            nas.succeed("grep -qxF 'nas_backup_last_exit_code 2' /var/lib/node-exporter/textfile/backup.prom")
+    with subtest("5. nas-backup fail-closed on missing recipients + real age encrypt/decrypt round-trip"):
+        # Must refuse unencrypted backup when recipients file is absent (exit 2)
+        status, _ = nas.execute("nas-backup 2>&1")
+        assert status == 2, f"expected exit 2 without recipients file, got {status}"
+        nas.succeed("grep -qxF 'nas_backup_last_exit_code 2' /var/lib/node-exporter/textfile/backup.prom")
 
-            # Install ONLY the public age recipient + stub aws upload and run full PG 18 + master.key backup
-            nas.succeed("""
-              set -euo pipefail
-              printf 'test-sulion-master-key-secret\n' > /mnt/data/sulion/master.key
-              chmod 600 /mnt/data/sulion/master.key
-              age-keygen -o /tmp/test-age.key 2>/tmp/test-age.pub.err
-              grep '^# public key:' /tmp/test-age.key | awk '{print $4}' > /var/lib/ahara-nas/backup-age-recipients.txt
-              mkdir -p /tmp/s3-out
-              cat > /tmp/fake-aws <<'EOF'
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # aws s3 cp <src> <s3://...> ...
-    cp "$3" "/tmp/s3-out/$(basename "$3")"
-    EOF
-              chmod +x /tmp/fake-aws
-              NAS_BACKUP_AWS_BIN=/tmp/fake-aws nas-backup
-            """)
-            nas.succeed("grep -qxF 'nas_backup_last_exit_code 0' /var/lib/node-exporter/textfile/backup.prom")
-            nas.succeed("jq -e '.status == \"ok\" and .exit_code == 0 and .size_bytes > 0' /var/lib/ahara-nas/last-backup.json")
-            # Verify ciphertext header and real decryption round-trip with off-host key
-            listing = nas.succeed("""
-              set -euo pipefail
-              archive=$(ls /tmp/s3-out/nas-backup-*.tar.gz.age | head -n 1)
-              head -c 22 "$archive" | grep -q 'age-encryption.org/v1'
-              age -d -i /tmp/test-age.key "$archive" | tar -tzf -
-            """)
-            assert "./postgres/globals.sql" in listing, listing
-            assert "./postgres/postgres.dump" in listing, listing
-            assert "./state/sulion-master.key" in listing, listing
+        # Install ONLY the public age recipient + stub aws upload and run full PG 18 + master.key backup
+        nas.succeed("""
+          set -euo pipefail
+          printf 'test-sulion-master-key-secret\n' > /mnt/data/sulion/master.key
+          chmod 600 /mnt/data/sulion/master.key
+          age-keygen -o /tmp/test-age.key 2>/tmp/test-age.pub.err
+          grep '^# public key:' /tmp/test-age.key | awk '{print $4}' > /var/lib/ahara-nas/backup-age-recipients.txt
+          mkdir -p /tmp/s3-out
+          printf '#!/usr/bin/env bash\nset -euo pipefail\ncp "$3" "/tmp/s3-out/$(basename "$3")"\n' > /tmp/fake-aws
+          chmod +x /tmp/fake-aws
+          NAS_BACKUP_AWS_BIN=/tmp/fake-aws nas-backup
+        """)
+        nas.succeed("grep -qxF 'nas_backup_last_exit_code 0' /var/lib/node-exporter/textfile/backup.prom")
+        nas.succeed("jq -e '.status == \"ok\" and .exit_code == 0 and .size_bytes > 0' /var/lib/ahara-nas/last-backup.json")
+        # Verify ciphertext header and real decryption round-trip with off-host key
+        listing = nas.succeed("""
+          set -euo pipefail
+          archive=$(ls /tmp/s3-out/nas-backup-*.tar.gz.age | head -n 1)
+          head -c 22 "$archive" | grep -q 'age-encryption.org/v1'
+          age -d -i /tmp/test-age.key "$archive" | tar -tzf -
+        """)
+        assert "./postgres/globals.sql" in listing, listing
+        assert "./postgres/postgres.dump" in listing, listing
+        assert "./state/sulion-master.key" in listing, listing
 
-        with subtest("6. bare-metal textfile metrics & Alertmanager -> SES bridge pipeline"):
-            nas.succeed("systemctl start nas-textfile-metrics.service")
-            nas.succeed("grep -q '^nas_update_quarantined ' /var/lib/node-exporter/textfile/nas_custom.prom")
-            nas.succeed("grep -q '^nas_timer_last_exit_code{' /var/lib/node-exporter/textfile/nas_custom.prom")
+    with subtest("6. bare-metal textfile metrics & Alertmanager -> SES bridge pipeline"):
+        nas.succeed("systemctl start nas-textfile-metrics.service")
+        nas.succeed("grep -q '^nas_update_quarantined ' /var/lib/node-exporter/textfile/nas_custom.prom")
+        nas.succeed("grep -q '^nas_timer_last_exit_code{' /var/lib/node-exporter/textfile/nas_custom.prom")
 
-            nas.wait_until_succeeds("curl -sf http://127.0.0.1:9093/-/healthy", timeout=30)
-            nas.wait_until_succeeds("curl -sf http://127.0.0.1:9094/healthz", timeout=30)
-            nas.succeed("nas-alert-push VmTestAlert warning 'VM alert test' 'Verifying pipeline' test")
-            nas.wait_until_succeeds(
-                "curl -sf http://127.0.0.1:9093/api/v2/alerts | grep -q 'VmTestAlert'",
-                timeout=15,
-            )
-            # Exercise the SES bridge webhook formatter directly (identity.crt absent -> logs cleanly & returns 200)
-            nas.succeed("""
-              curl -sf -X POST http://127.0.0.1:9094/webhook \
-                -H 'Content-Type: application/json' \
-                -d '{"status":"firing","commonLabels":{"alertname":"VmTestAlert","severity":"warning","host":"nas"},"alerts":[{"labels":{"alertname":"VmTestAlert","severity":"warning","component":"test","host":"nas"},"annotations":{"summary":"VM alert test","description":"Verifying pipeline"}}]}' \
-                | grep -qxF 'sent'
-            """)
-            nas.succeed("journalctl -u nas-alert-ses-bridge --no-pager | grep -q 'VmTestAlert'")
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9093/-/healthy", timeout=30)
+        nas.wait_until_succeeds("curl -sf http://127.0.0.1:9094/healthz", timeout=30)
+        nas.succeed("nas-alert-push VmTestAlert warning 'VM alert test' 'Verifying pipeline' test")
+        nas.wait_until_succeeds(
+            "curl -sf http://127.0.0.1:9093/api/v2/alerts | grep -q 'VmTestAlert'",
+            timeout=15,
+        )
+        # Exercise the SES bridge webhook formatter directly (identity.crt absent -> logs cleanly & returns 200)
+        nas.succeed("""
+          curl -sf -X POST http://127.0.0.1:9094/webhook \
+            -H 'Content-Type: application/json' \
+            -d '{"status":"firing","commonLabels":{"alertname":"VmTestAlert","severity":"warning","host":"nas"},"alerts":[{"labels":{"alertname":"VmTestAlert","severity":"warning","component":"test","host":"nas"},"annotations":{"summary":"VM alert test","description":"Verifying pipeline"}}]}' \
+            | grep -qxF 'sent'
+        """)
+        nas.succeed("journalctl -u nas-alert-ses-bridge --no-pager | grep -q 'VmTestAlert'")
 
-        with subtest("7. K3s hot manifest sync & read-only agent RBAC boundaries"):
-            nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-priority-classes.yaml")
-            nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-agent-readonly.yaml")
-            nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-metrics-reader.yaml")
-            nas.wait_until_succeeds(
-                "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz | grep -qxF ok",
-                timeout=180,
-            )
-            nas.wait_until_succeeds(
-                "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get priorityclass sulion-critical -o jsonpath='{.value}' | grep -qxF 1000000",
-                timeout=120,
-            )
-            nas.fail("KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get namespace airwave")
-            nas.wait_until_succeeds("nas-render-agent-kubeconfig > /tmp/agent-kubeconfig", timeout=120)
-            nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig get namespaces | grep -q kube-system")
-            nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods --all-namespaces | grep -qxF yes")
-            nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods/log --all-namespaces | grep -qxF yes")
-            nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i list events --all-namespaces | grep -qxF yes")
-            # Must NOT have secret read, exec, or write access
-            nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get secrets --all-namespaces")
-            nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i create pods/exec --all-namespaces")
-            nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i delete pods --all-namespaces")
+    with subtest("7. K3s hot manifest sync & read-only agent RBAC boundaries"):
+        nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-priority-classes.yaml")
+        nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-agent-readonly.yaml")
+        nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-metrics-reader.yaml")
+        nas.wait_until_succeeds(
+            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get --raw=/readyz | grep -qxF ok",
+            timeout=180,
+        )
+        nas.wait_until_succeeds(
+            "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get priorityclass sulion-critical -o jsonpath='{.value}' | grep -qxF 1000000",
+            timeout=120,
+        )
+        nas.fail("KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get namespace airwave")
+        nas.wait_until_succeeds("nas-render-agent-kubeconfig > /tmp/agent-kubeconfig", timeout=120)
+        nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig get namespaces | grep -q kube-system")
+        nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods --all-namespaces | grep -qxF yes")
+        nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get pods/log --all-namespaces | grep -qxF yes")
+        nas.succeed("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i list events --all-namespaces | grep -qxF yes")
+        # Must NOT have secret read, exec, or write access
+        nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i get secrets --all-namespaces")
+        nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i create pods/exec --all-namespaces")
+        nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i delete pods --all-namespaces")
 
-        with subtest("8. nas-health-check passes directly and under shell-less systemd-run"):
-            out = nas.succeed("nas-health-check")
-            assert "health: all checks ok" in out, out
-            out = nas.succeed(
-                "systemd-run --collect --wait --pipe /run/current-system/sw/bin/nas-health-check"
-            )
-            assert "health: all checks ok" in out, out
+    with subtest("8. nas-health-check passes directly and under shell-less systemd-run"):
+        out = nas.succeed("nas-health-check")
+        assert "health: all checks ok" in out, out
+        out = nas.succeed(
+            "systemd-run --collect --wait --pipe /run/current-system/sw/bin/nas-health-check"
+        )
+        assert "health: all checks ok" in out, out
   '';
 }

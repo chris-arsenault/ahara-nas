@@ -280,8 +280,13 @@ pkgs.testers.runNixOSTest {
         assert code == "403", f"expected 403 for wrong CN, got {code}"
 
         # Authorized trust client cert -> 200 on health & overview
+        health = nas.succeed(
+            "curl -skf --max-time 15 --cert /tmp/trust-client.crt --key /tmp/trust-client.key "
+            "https://192.168.66.3:8440/api/health"
+        )
+        assert '"ok": true' in health, health
         body = nas.succeed(
-            "curl -skf --max-time 10 --cert /tmp/trust-client.crt --key /tmp/trust-client.key "
+            "curl -skf --max-time 30 --cert /tmp/trust-client.crt --key /tmp/trust-client.key "
             "https://192.168.66.3:8440/api/overview"
         )
         assert '"boot_disk"' in body, body

@@ -292,7 +292,7 @@ pkgs.testers.runNixOSTest {
     with subtest("5. bare-metal textfile metrics & Alertmanager -> SES bridge pipeline"):
         nas.succeed("systemctl start nas-textfile-metrics.service")
         nas.succeed("grep -q '^nas_update_quarantined ' /var/lib/node-exporter/textfile/nas_custom.prom")
-        nas.succeed("grep -q '^nas_timer_last_exit_code{' /var/lib/node-exporter/textfile/nas_custom.prom")
+        nas.succeed("grep -q '^nas_service_memory_bytes{' /var/lib/node-exporter/textfile/nas_custom.prom")
 
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:9093/-/healthy", timeout=30)
         nas.wait_until_succeeds("curl -sf http://127.0.0.1:9094/healthz", timeout=30)

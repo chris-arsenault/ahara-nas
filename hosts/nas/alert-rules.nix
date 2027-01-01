@@ -455,6 +455,34 @@ let
               description = "Bare-metal vmagent on ahara-nas cannot scrape node_exporter on {{ $labels.job }} ({{ $labels.instance }}) for 10m.";
             };
           }
+          {
+            alert = "UnifiConfigDrift";
+            expr = "gateway_unifi_drift_count > 0";
+            "for" = "30m";
+            labels = {
+              severity = "warning";
+              component = "network";
+              host = "gateway";
+            };
+            annotations = {
+              summary = "UniFi router config drifted from Git ({{ $value }} item(s))";
+              description = "Periodic unifi-sync diff on gateway reports {{ $value }} config item(s) out of sync with ahara-vpn/unifi/config. Run `sudo unifi-sync diff` on gateway to inspect.";
+            };
+          }
+          {
+            alert = "UnifiDriftCheckFailed";
+            expr = "gateway_unifi_check_success == 0";
+            "for" = "1h";
+            labels = {
+              severity = "warning";
+              component = "network";
+              host = "gateway";
+            };
+            annotations = {
+              summary = "UniFi drift check on gateway is failing";
+              description = "unifi-drift-check.service on gateway could not query the UniFi controller or ahara-trust secret store for 1h. Inspect journalctl -u unifi-drift-check on gateway.";
+            };
+          }
         ];
       }
       {

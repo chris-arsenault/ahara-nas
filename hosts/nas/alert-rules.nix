@@ -119,7 +119,7 @@ let
           }
           {
             alert = "SmartMediaErrors";
-            expr = ''smartctl_device_attribute{attribute_name=~"Current_Pending_Sector|Offline_Uncorrectable",attribute_value_type="raw"} > 0 or increase(smartctl_device_attribute{attribute_name="Reallocated_Sector_Ct",attribute_value_type="raw"}[24h]) > 0'';
+            expr = ''smartctl_device_attribute{attribute_name=~"Current_Pending_Sector|Offline_Uncorrectable",attribute_value_type="raw"} > 0 or (max_over_time(smartctl_device_attribute{attribute_name="Reallocated_Sector_Ct",attribute_value_type="raw"}[24h]) - min_over_time(smartctl_device_attribute{attribute_name="Reallocated_Sector_Ct",attribute_value_type="raw"}[24h])) > 0'';
             "for" = "5m";
             labels = {
               severity = "critical";
@@ -147,7 +147,7 @@ let
           }
           {
             alert = "SmartCrcErrorsIncreasing";
-            expr = ''increase(smartctl_device_attribute{attribute_name="UDMA_CRC_Error_Count",attribute_value_type="raw"}[1h]) > 0'';
+            expr = ''(max_over_time(smartctl_device_attribute{attribute_name="UDMA_CRC_Error_Count",attribute_value_type="raw"}[1h]) - min_over_time(smartctl_device_attribute{attribute_name="UDMA_CRC_Error_Count",attribute_value_type="raw"}[1h])) > 0'';
             "for" = "5m";
             labels = {
               severity = "warning";

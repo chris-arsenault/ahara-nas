@@ -17,7 +17,6 @@ let
   awsUnits = [
     "nas-heartbeat"
     "nas-alert-ses-bridge"
-    "nas-backup"
   ];
   awsChecks = builtins.all (
     name:
@@ -35,7 +34,6 @@ let
 
   # Credential wiring for each AWS unit
   heartbeatUnit = svcs.nas-heartbeat;
-  backupUnit = svcs.nas-backup;
   sesBridgeUnit = svcs.nas-alert-ses-bridge;
 
   credChecks =
@@ -47,9 +45,6 @@ let
     assert
       (heartbeatUnit.unitConfig.ConditionPathExists or "") == site.identity.certificate
       || throw "nas-heartbeat must gate on ConditionPathExists = identity.certificate";
-    assert
-      hasElem "ahara-identity-key:${site.identity.key}" (backupUnit.serviceConfig.LoadCredential or [ ])
-      || throw "nas-backup lacks LoadCredential for machine identity key";
     assert
       hasElem "-${site.identity.dir}" (sesBridgeUnit.serviceConfig.ReadOnlyPaths or [ ])
       || throw "nas-alert-ses-bridge lacks ReadOnlyPaths for identity dir";

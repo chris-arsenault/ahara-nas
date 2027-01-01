@@ -8,10 +8,9 @@
 #   2. Missing-dataset boot failure safety (no boot-disk init; SSH stays up)
 #   3. Dataset mount & native PG 18 / Samba / observability / K3s bring-up
 #   4. Nginx TLS & mTLS (:8440) client-cert boundaries (no-cert / wrong-CN / trust-CN)
-#   5. nas-backup fail-closed on missing recipients + real age encrypt/decrypt round-trip
-#   6. Bare-metal textfile metrics + Alertmanager -> SES bridge webhook pipeline
-#   7. K3s hot manifest sync & read-only agent RBAC boundaries
-#   8. nas-health-check passing directly and under shell-less systemd-run
+#   5. Bare-metal textfile metrics + Alertmanager -> SES bridge webhook pipeline
+#   6. K3s hot manifest sync & read-only agent RBAC boundaries
+#   7. nas-health-check passing directly and under shell-less systemd-run
 { pkgs }:
 let
   sitelib = import ../lib/site-assertions.nix;
@@ -56,7 +55,6 @@ pkgs.testers.runNixOSTest {
         ../hosts/nas/postgres.nix
         ../hosts/nas/k3s.nix
         ../hosts/nas/observability.nix
-        ../hosts/nas/backup.nix
         ../hosts/nas/console-api.nix
         ../hosts/nas/deployment.nix
       ];
@@ -291,38 +289,7 @@ pkgs.testers.runNixOSTest {
         )
         assert '"boot_disk"' in body, body
 
-    with subtest("5. nas-backup fail-closed on missing recipients + real age encrypt/decrypt round-trip"):
-        # Must refuse unencrypted backup when recipients file is absent (exit 2)
-        status, _ = nas.execute("nas-backup 2>&1")
-        assert status == 2, f"expected exit 2 without recipients file, got {status}"
-        nas.succeed("grep -qxF 'nas_backup_last_exit_code 2' /var/lib/node-exporter/textfile/backup.prom")
-
-        # Install ONLY the public age recipient + stub aws upload and run full PG 18 + master.key backup
-        nas.succeed("""
-          set -euo pipefail
-          printf 'test-sulion-master-key-secret\n' > /mnt/data/sulion/master.key
-          chmod 600 /mnt/data/sulion/master.key
-          age-keygen -o /tmp/test-age.key 2>/tmp/test-age.pub.err
-          grep '^# public key:' /tmp/test-age.key | awk '{print $4}' > /var/lib/ahara-nas/backup-age-recipients.txt
-          mkdir -p /tmp/s3-out
-          printf '#!/usr/bin/env bash\nset -euo pipefail\ncp "$3" "/tmp/s3-out/$(basename "$3")"\n' > /tmp/fake-aws
-          chmod +x /tmp/fake-aws
-          NAS_BACKUP_AWS_BIN=/tmp/fake-aws nas-backup
-        """)
-        nas.succeed("grep -qxF 'nas_backup_last_exit_code 0' /var/lib/node-exporter/textfile/backup.prom")
-        nas.succeed("jq -e '.status == \"ok\" and .exit_code == 0 and .size_bytes > 0' /var/lib/ahara-nas/last-backup.json")
-        # Verify ciphertext header and real decryption round-trip with off-host key
-        listing = nas.succeed("""
-          set -euo pipefail
-          archive=$(ls /tmp/s3-out/nas-backup-*.tar.gz.age | head -n 1)
-          head -c 22 "$archive" | grep -q 'age-encryption.org/v1'
-          age -d -i /tmp/test-age.key "$archive" | tar -tzf -
-        """)
-        assert "./postgres/globals.sql" in listing, listing
-        assert "./postgres/postgres.dump" in listing, listing
-        assert "./state/sulion-master.key" in listing, listing
-
-    with subtest("6. bare-metal textfile metrics & Alertmanager -> SES bridge pipeline"):
+    with subtest("5. bare-metal textfile metrics & Alertmanager -> SES bridge pipeline"):
         nas.succeed("systemctl start nas-textfile-metrics.service")
         nas.succeed("grep -q '^nas_update_quarantined ' /var/lib/node-exporter/textfile/nas_custom.prom")
         nas.succeed("grep -q '^nas_timer_last_exit_code{' /var/lib/node-exporter/textfile/nas_custom.prom")
@@ -343,7 +310,7 @@ pkgs.testers.runNixOSTest {
         """)
         nas.succeed("journalctl -u nas-alert-ses-bridge --no-pager | grep -q 'VmTestAlert'")
 
-    with subtest("7. K3s hot manifest sync & read-only agent RBAC boundaries"):
+    with subtest("6. K3s hot manifest sync & read-only agent RBAC boundaries"):
         nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-priority-classes.yaml")
         nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-agent-readonly.yaml")
         nas.succeed("test -L /mnt/data/k3s/server/manifests/ahara-metrics-reader.yaml")
@@ -366,7 +333,7 @@ pkgs.testers.runNixOSTest {
         nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i create pods/exec --all-namespaces")
         nas.fail("kubectl --kubeconfig=/tmp/agent-kubeconfig auth can-i delete pods --all-namespaces")
 
-    with subtest("8. nas-health-check passes directly and under shell-less systemd-run"):
+    with subtest("7. nas-health-check passes directly and under shell-less systemd-run"):
         out = nas.succeed("nas-health-check")
         assert "health: all checks ok" in out, out
         out = nas.succeed(

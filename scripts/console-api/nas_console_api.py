@@ -73,7 +73,6 @@ TRACKED_UNITS = [
 MAINTENANCE_TIMERS = [
     ("zfs-scrub-{pool}.timer", "zfs-scrub-{pool}.service", "ZFS Pool Scrub", True),
     ("zfs-trim.timer", "zfs-trim.service", "ZFS SSD TRIM", True),
-    ("nas-backup.timer", "nas-backup.service", "Encrypted Off-Host S3 Backup", True),
     ("nas-update.timer", "nas-update.service", "NixOS Release Pull & Health Gate", True),
     ("nix-gc.timer", "nix-gc.service", "Nix Store Garbage Collection", True),
     ("ahara-enroll.timer", "ahara-enroll.service", "Machine Identity & Wildcard Cert Renewal", True),

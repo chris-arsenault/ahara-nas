@@ -620,7 +620,6 @@ let
     TIMERS = [
         "zfs-scrub-" + POOL + ".timer",
         "zfs-trim.timer",
-        "nas-backup.timer",
         "nas-update.timer",
         "nix-gc.timer",
         "ahara-enroll.timer",

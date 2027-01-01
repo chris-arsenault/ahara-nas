@@ -356,37 +356,9 @@ let
         ];
       }
       {
-        name = "nas-backups-certs-fleet";
+        name = "nas-certs-fleet";
         interval = "60s";
         rules = [
-          {
-            alert = "NasBackupFailed";
-            expr = "nas_backup_last_exit_code != 0";
-            "for" = "5m";
-            labels = {
-              severity = "critical";
-              component = "backup";
-              host = "nas";
-            };
-            annotations = {
-              summary = "NAS encrypted S3 backup FAILED (exit {{ $value }})";
-              description = "The most recent nas-backup run exited with code {{ $value }}. Check journalctl -u nas-backup.";
-            };
-          }
-          {
-            alert = "NasBackupStale";
-            expr = "nas_backup_last_success_timestamp_seconds > 0 and (time() - nas_backup_last_success_timestamp_seconds) > (26 * 3600)";
-            "for" = "30m";
-            labels = {
-              severity = "critical";
-              component = "backup";
-              host = "nas";
-            };
-            annotations = {
-              summary = "NAS encrypted S3 backup is stale (>26h)";
-              description = "No successful encrypted off-host backup has completed in over 26 hours.";
-            };
-          }
           {
             alert = "CertificateExpiringSoon";
             expr = "(nas_cert_expiry_timestamp_seconds - time()) < (14 * 86400)";

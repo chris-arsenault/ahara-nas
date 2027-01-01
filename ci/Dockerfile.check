@@ -15,7 +15,11 @@ RUN nix --extra-experimental-features "nix-command flakes" flake check --no-buil
      .#checks.x86_64-linux.site-validation \
      .#checks.x86_64-linux.unit-wiring \
      .#checks.x86_64-linux.console-api-tests \
-     .#checks.x86_64-linux.nas-update-tests
+     .#checks.x86_64-linux.nas-update-tests \
+     .#checks.x86_64-linux.textfile-metrics-tests
 
 FROM evaluate AS test
-RUN nix --extra-experimental-features "nix-command flakes" build .#checks.x86_64-linux.nas-vm --print-build-logs
+RUN nix --extra-experimental-features "nix-command flakes" build \
+     .#checks.x86_64-linux.nas-vm-core \
+     .#checks.x86_64-linux.nas-vm-k3s \
+     --print-build-logs

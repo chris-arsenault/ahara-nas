@@ -1,0 +1,59 @@
+{
+  "fast": [
+    ".#checks.x86_64-linux.site-validation",
+    ".#checks.x86_64-linux.unit-wiring",
+    ".#checks.x86_64-linux.console-api-tests",
+    ".#checks.x86_64-linux.nas-update-tests",
+    ".#checks.x86_64-linux.textfile-metrics-tests"
+  ],
+  "global_globs": [
+    "flake.nix",
+    "flake.lock",
+    "ci/**"
+  ],
+  "vm": [
+    {
+      "name": "nas-vm-core",
+      "attr": ".#checks.x86_64-linux.nas-vm-core",
+      "globs": [
+        "hosts/nas/network.nix",
+        "hosts/nas/tls.nix",
+        "hosts/nas/console-api.nix",
+        "hosts/nas/deployment.nix",
+        "hosts/nas/hardening.nix",
+        "hosts/nas/alert-rules.nix",
+        "hosts/nas/observability.nix",
+        "hosts/nas/samba.nix",
+        "hosts/nas/storage.nix",
+        "hosts/nas/configuration.nix",
+        "hosts/nas/site.nix",
+        "hosts/nas/topology.json",
+        "hosts/nas/machine-values.json",
+        "scripts/console-api/**",
+        "lib/**",
+        "modules/**",
+        "tests/nas-vm-base.nix",
+        "tests/nas-vm-core.nix"
+      ]
+    },
+    {
+      "name": "nas-vm-k3s",
+      "attr": ".#checks.x86_64-linux.nas-vm-k3s",
+      "globs": [
+        "hosts/nas/k3s.nix",
+        "hosts/nas/postgres.nix",
+        "hosts/nas/observability.nix",
+        "hosts/nas/storage.nix",
+        "hosts/nas/deployment.nix",
+        "hosts/nas/configuration.nix",
+        "hosts/nas/site.nix",
+        "hosts/nas/topology.json",
+        "hosts/nas/machine-values.json",
+        "lib/**",
+        "modules/**",
+        "tests/nas-vm-base.nix",
+        "tests/nas-vm-k3s.nix"
+      ]
+    }
+  ]
+}

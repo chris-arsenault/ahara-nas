@@ -94,8 +94,14 @@
               bash ${./tests/test-nas-update.sh} ${nasUpdateExec}
               touch "$out"
             '';
+        textfile-metrics-tests = import ./tests/textfile-metrics-tests.nix {
+          inherit pkgs;
+          nasConfig = self.nixosConfigurations.nas.config;
+        };
         nas-system = self.nixosConfigurations.nas.config.system.build.toplevel;
-        nas-vm = import ./tests/nas-vm.nix { inherit pkgs; };
+        nas-vm-core = import ./tests/nas-vm-core.nix { inherit pkgs; };
+        nas-vm-k3s = import ./tests/nas-vm-k3s.nix { inherit pkgs; };
+        nas-vm = self.checks.${system}.nas-vm-k3s;
       };
     };
 }

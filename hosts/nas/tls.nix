@@ -15,6 +15,9 @@ let
       onlySSL = true;
       sslCertificate = t.certificate;
       sslCertificateKey = t.certificateKey;
+      extraConfig = ''
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+      '';
       locations."/" = {
         proxyPass = cfg.upstream;
         proxyWebsockets = cfg.websocket or false;
@@ -39,6 +42,9 @@ in
         onlySSL = true;
         sslCertificate = t.certificate;
         sslCertificateKey = t.certificateKey;
+        extraConfig = ''
+          add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        '';
         locations."= /healthz" = {
           return = "200 'ok\n'";
           extraConfig = "add_header Content-Type text/plain;";
